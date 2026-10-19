@@ -587,6 +587,23 @@ try {
 
     // ===== SEARCH (wired via Header nav search) =====
     let searchTimeout = null;
+
+    // S14: report the search term plus how many products matched (the whole
+    // filtered set, not just the visible page). Zero results stay 0 — a
+    // dashboard signal, not "unknown" — and blank terms are skipped. Called
+    // from inside the existing 300ms debounce, so one keystroke burst produces
+    // one event. `window.__sublimeTrack` is published by the BaseLayout module
+    // script: this inline script cannot import modules, and the tracker is
+    // inert until initAnalytics().
+    function trackSearch(term) {
+      const trimmed = (term || '').trim();
+      if (!trimmed) return;
+      window.__sublimeTrack?.('search', {
+        searchTerm: trimmed,
+        searchResults: filteredProducts.length,
+      });
+    }
+
     const searchInput = document.getElementById('search-input');
     if (searchInput) {
       searchInput.addEventListener('input', () => {
@@ -594,6 +611,7 @@ try {
         searchTimeout = setTimeout(() => {
           currentSearch = searchInput.value;
           render();
+          trackSearch(currentSearch);
         }, 300);
       });
       // Prevent Header search form from navigating away on catalog page
@@ -615,6 +633,7 @@ try {
         searchTimeout = setTimeout(() => {
           currentSearch = mobileSearchBar.value;
           render();
+          trackSearch(currentSearch);
         }, 300);
       });
     }

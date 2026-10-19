@@ -436,7 +436,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const productId = (btn as HTMLElement).dataset.addToCartId;
         const item = getWishlist().find((i: any) => String(i.id) === productId);
         if (item) {
-          addToCart({ id: item.id, name: item.name, price: item.price, image: item.image });
+          addToCart({ id: item.id, slug: item.slug, name: item.name, price: item.price, image: item.image });
           window.dispatchEvent(new CustomEvent('cart-updated'));
         }
       });

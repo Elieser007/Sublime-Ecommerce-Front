@@ -49,6 +49,7 @@
 <script>
   import { generateWhatsAppUrl, formatGuaranies, calculateCartTotals } from '../lib/whatsapp.ts';
   import { getCart } from '../lib/cart.js';
+  import { track } from '../lib/analytics.ts';
 
   const WHATSAPP_PHONE = '595991969608';
 
@@ -78,6 +79,20 @@
   if (!window.__cartSummaryStorageBound) {
     window.__cartSummaryStorageBound = true;
     window.addEventListener('cart-updated', updateSummary);
+  }
+
+  // S14: one checkout_whatsapp event per click, with the cart total as value.
+  // Delegated from the document because the ClientRouter swaps the button
+  // element on every navigation while this module body runs only once per
+  // session; a direct listener on the captured node would go stale.
+  if (!window.__cartSummaryCheckoutTrackBound) {
+    window.__cartSummaryCheckoutTrackBound = true;
+    document.addEventListener('click', (event) => {
+      const target = event.target as Element | null;
+      if (!target || typeof target.closest !== 'function') return;
+      if (!target.closest('#checkout-whatsapp')) return;
+      track('checkout_whatsapp', { value: calculateCartTotals(getCart()).subtotal });
+    });
   }
 
   function initCartSummary() {

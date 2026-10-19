@@ -19,6 +19,7 @@ class VariantModal extends HTMLElement {
     this._isOpen = false;
     this._triggerElement = null;
     this._productId = '';
+    this._productSlug = '';
     this._productName = '';
     this._basePrice = 0;
     this._productImage = '';
@@ -120,6 +121,7 @@ class VariantModal extends HTMLElement {
 
   _parseAttributes() {
     this._productId = this.getAttribute('product-id') || '';
+    this._productSlug = this.getAttribute('product-slug') || '';
     this._productName = this.getAttribute('product-name') || '';
     const parsedPrice = Number(this.getAttribute('product-price'));
     this._basePrice = Number.isFinite(parsedPrice) ? parsedPrice : 0;
@@ -435,6 +437,7 @@ class VariantModal extends HTMLElement {
 
     addToCartWithOptions({
       id: this._productId,
+      slug: this._productSlug || undefined,
       name: this._productName,
       price: this._basePrice,
       image: this._productImage,

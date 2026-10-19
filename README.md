@@ -32,6 +32,13 @@ PUBLIC_API_URL=http://localhost:8787
 For local development the fallback is already `http://localhost:8787`, so the
 `.env` file is optional when the backend runs locally.
 
+`PUBLIC_RUM_SITE_TAG` is optional too: it is the Cloudflare Web Analytics site
+tag for the cookieless traffic beacon. Empty means the beacon is not emitted and
+nothing else changes. Being a `PUBLIC_` variable it is inlined into the static
+HTML at build time, which is fine because a RUM site tag is public by nature —
+the token that *reads* the statistics lives only in the backend. Set it as a
+build variable in Cloudflare Pages and redeploy.
+
 ## Commands
 
 | Command           | Action                                                        |

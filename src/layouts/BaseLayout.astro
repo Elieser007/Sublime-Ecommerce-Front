@@ -98,6 +98,15 @@ const {
       import '../components/number-input.js';
       import '../components/variant-modal.js';
       import '../components/variant-selector.js';
+      import { initAnalytics, track } from '../lib/analytics.ts';
+
+      // S14: the single init point for the cookieless tracker. Idempotent —
+      // this script re-runs on ClientRouter navigations.
+      initAnalytics();
+      // Inline page scripts (`is:inline`, e.g. the catalog search handler in
+      // index.astro) cannot import ES modules, so the tracker is exposed once
+      // under a single namespaced global instead of duplicating logic there.
+      (window as Window & { __sublimeTrack?: typeof track }).__sublimeTrack = track;
 
       document.addEventListener('astro:before-swap', (e) => {
         const newDocument = e.newDocument;

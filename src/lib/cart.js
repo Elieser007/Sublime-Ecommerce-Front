@@ -6,7 +6,8 @@
  */
 
 import { formatPrice } from './format.ts';
-import { getCartKey, reevalTier, migrateCart } from './cart-utils';
+import { getCartKey, reevalTier, migrateCart, getEffectivePrice, getItemTotal } from './cart-utils';
+import { track } from './analytics';
 
 export { formatPrice };
 
@@ -42,9 +43,34 @@ function saveCart(cart) {
 }
 
 /**
+ * Report a cart mutation (S14).
+ *
+ * `cart.js` is the single choke point every UI path shares (product card,
+ * variant modal, detail page, cart page), so add/remove analytics live here
+ * and nowhere else. `track()` is inert until the layout calls
+ * `initAnalytics()`, so the existing unit tests see no behavioural change.
+ *
+ * @param {'add_to_cart'|'remove_from_cart'} name
+ * @param {Object} item - resulting (or removed) cart line
+ * @param {string} [productSlug] - slug when the caller knows it; cart lines
+ *   only persist ids, so it is often absent and then omitted from the payload
+ */
+function trackCartMutation(name, item, productSlug) {
+  if (!item) return;
+  const unitPrice = getEffectivePrice(item);
+  track(name, {
+    productSlug: productSlug || item.slug,
+    quantity: item.quantity,
+    unitPrice,
+    // Line value after the mutation: quantity x effective (tier) unit price.
+    value: getItemTotal(item),
+  });
+}
+
+/**
  * Add a product to the cart (or increment quantity if exists).
  * Simple version — no variant attributes or tier pricing.
- * @param {Object} product - { id, name, price, image, quantity? }
+ * @param {Object} product - { id, slug?, name, price, image, quantity? }
  * @returns {Array} updated cart
  */
 export function addToCart(product) {
@@ -53,6 +79,7 @@ export function addToCart(product) {
 
   if (existing) {
     existing.quantity = Math.min(MAX_QUANTITY, existing.quantity + (product.quantity || 1));
+    if (product.slug && !existing.slug) existing.slug = product.slug;
   } else {
     cart.push({
       id: product.id,
@@ -61,10 +88,14 @@ export function addToCart(product) {
       price: product.price,
       image: product.image,
       quantity: Math.min(MAX_QUANTITY, product.quantity || 1),
+      // Persisted so remove_from_cart can still attribute the product to a
+      // slug after the line is gone, even when its caller does not know it.
+      ...(product.slug ? { slug: product.slug } : {}),
     });
   }
 
   saveCart(cart);
+  trackCartMutation('add_to_cart', cart.find((item) => item.id === product.id), product.slug);
   return cart;
 }
 
@@ -84,6 +115,7 @@ export function addToCartWithOptions(product) {
 
   if (existing) {
     existing.quantity = Math.min(MAX_QUANTITY, existing.quantity + (product.quantity || 1));
+    if (product.slug && !existing.slug) existing.slug = product.slug;
     if (product.selected_tier_id) {
       existing.selected_tier_id = product.selected_tier_id;
       existing.selected_tier_price = product.selected_tier_price;
@@ -100,6 +132,7 @@ export function addToCartWithOptions(product) {
       price: product.price,
       image: product.image,
       quantity: Math.min(MAX_QUANTITY, product.quantity || 1),
+      ...(product.slug ? { slug: product.slug } : {}),
       ...(product.price_tiers ? { price_tiers: product.price_tiers } : {}),
       ...(product.selected_tier_id ? {
         selected_tier_id: product.selected_tier_id,
@@ -111,6 +144,7 @@ export function addToCartWithOptions(product) {
   }
 
   saveCart(cart);
+  trackCartMutation('add_to_cart', cart.find((item) => item.composite_key === compositeKey), product.slug);
   return cart;
 }
 
@@ -147,9 +181,12 @@ export function updateCartQuantity(compositeKey, quantity) {
  * @returns {Array} updated cart
  */
 export function removeFromCart(compositeKey) {
-  const cart = getCart().filter((item) => item.composite_key !== compositeKey);
-  saveCart(cart);
-  return cart;
+  const cart = getCart();
+  const removed = cart.find((item) => item.composite_key === compositeKey);
+  const remaining = cart.filter((item) => item.composite_key !== compositeKey);
+  saveCart(remaining);
+  trackCartMutation('remove_from_cart', removed);
+  return remaining;
 }
 
 /**
