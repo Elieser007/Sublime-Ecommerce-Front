@@ -1,0 +1,939 @@
+---
+/**
+ * Admin Analytics — /admin/analytics (S15)
+ *
+ * Renders the two frozen admin analytics reads:
+ * - S9  GET /api/admin/analytics/overview?days=7|30|90
+ * - S10 GET /api/admin/analytics/products?days=7|30|90
+ *
+ * All math and formatting lives in src/lib/admin-analytics.ts (pure, tested);
+ * this file only fetches with credentials and paints the result with
+ * hand-written SVG + the existing admin classes. Zero new dependencies.
+ *
+ * Explicit states (S11): loading, error, configured:false and partial
+ * `degraded` blocks are named instead of being rendered as zeros.
+ */
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import AdminSidebar from '../../components/AdminSidebar.astro';
+---
+
+<AdminLayout title="Analítica — Admin">
+  <AdminSidebar active="analytics" />
+
+  <main class="admin-main">
+    <div class="admin-header">
+      <div>
+        <h1 class="headline-lg-mobile">Analítica</h1>
+        <p class="body-md admin-subtitle">Tráfico, embudo y ventas de la tienda</p>
+      </div>
+    </div>
+
+    <div class="content-header">
+      <div class="toolbar" role="group" aria-label="Rango de días">
+        <button type="button" class="btn btn--sm range-btn" data-days="7" aria-pressed="false">7 días</button>
+        <button type="button" class="btn btn--sm range-btn is-active" data-days="30" aria-pressed="true">30 días</button>
+        <button type="button" class="btn btn--sm range-btn" data-days="90" aria-pressed="false">90 días</button>
+      </div>
+      <button type="button" class="btn btn--sm" id="analytics-retry" hidden>Reintentar</button>
+    </div>
+
+    <p class="analytics-notice analytics-notice--loading" id="analytics-notice" role="status" aria-live="polite">
+      Cargando analítica…
+    </p>
+
+    <div class="analytics-content" id="analytics-content" hidden>
+      <p class="label-sm analytics-range" id="analytics-range"></p>
+
+      <div class="kpi-grid">
+        <article class="kpi-card">
+          <span class="label-sm kpi-label">Páginas vistas</span>
+          <span class="kpi-value" id="kpi-pageviews">—</span>
+          <span class="label-sm kpi-delta" id="delta-pageviews"></span>
+        </article>
+        <article class="kpi-card">
+          <span class="label-sm kpi-label">Visitas</span>
+          <span class="kpi-value" id="kpi-visits">—</span>
+          <span class="label-sm kpi-delta" id="delta-visits"></span>
+        </article>
+        <article class="kpi-card">
+          <span class="label-sm kpi-label">Pedidos</span>
+          <span class="kpi-value" id="kpi-orders">—</span>
+          <span class="label-sm kpi-delta" id="delta-orders"></span>
+        </article>
+        <article class="kpi-card">
+          <span class="label-sm kpi-label">Ingresos</span>
+          <span class="kpi-value" id="kpi-revenue">—</span>
+          <span class="label-sm kpi-delta" id="delta-revenue"></span>
+        </article>
+      </div>
+
+      <section class="analytics-panel">
+        <div class="panel-header">
+          <h2 class="label-sm panel-title">Tráfico diario</h2>
+          <div class="chart-legend label-sm">
+            <span class="legend-item"><span class="legend-swatch legend-swatch--bars"></span>Páginas vistas</span>
+            <span class="legend-item"><span class="legend-swatch legend-swatch--line"></span>Visitas</span>
+          </div>
+        </div>
+        <div class="chart" id="traffic-chart"></div>
+      </section>
+
+      <section class="analytics-panel">
+        <h2 class="label-sm panel-title">Embudo</h2>
+        <p class="label-sm panel-note" id="funnel-summary"></p>
+        <ol class="funnel-list" id="funnel-steps"></ol>
+      </section>
+
+      <section class="analytics-panel">
+        <h2 class="label-sm panel-title">Productos</h2>
+        <div id="products-table"></div>
+      </section>
+
+      <div class="analytics-columns">
+        <section class="analytics-panel">
+          <h2 class="label-sm panel-title">Páginas más vistas</h2>
+          <ol class="rank-list" id="top-paths"></ol>
+        </section>
+        <section class="analytics-panel">
+          <h2 class="label-sm panel-title">Fuentes de tráfico</h2>
+          <ol class="rank-list" id="referrers"></ol>
+        </section>
+        <section class="analytics-panel">
+          <h2 class="label-sm panel-title">Búsquedas</h2>
+          <ol class="rank-list" id="top-searches"></ol>
+        </section>
+        <section class="analytics-panel">
+          <h2 class="label-sm panel-title">Búsquedas sin resultados</h2>
+          <ol class="rank-list" id="zero-searches"></ol>
+        </section>
+        <section class="analytics-panel">
+          <h2 class="label-sm panel-title">Dispositivos</h2>
+          <ol class="rank-list" id="devices"></ol>
+        </section>
+        <section class="analytics-panel">
+          <h2 class="label-sm panel-title">Países</h2>
+          <ol class="rank-list" id="countries"></ol>
+        </section>
+        <section class="analytics-panel">
+          <h2 class="label-sm panel-title">Web Vitals (p75)</h2>
+          <ol class="rank-list" id="vitals"></ol>
+        </section>
+      </div>
+    </div>
+  </main>
+</AdminLayout>
+
+<script>
+  import { getApiUrl } from '../../lib/api-url';
+  import { escapeHtml } from '../../lib/escape-html';
+  import {
+    DEFAULT_ANALYTICS_DAYS,
+    buildAnalyticsUrl,
+    buildBars,
+    buildDateRange,
+    buildFunnelSteps,
+    buildPolylinePoints,
+    describeDegradedBlocks,
+    formatDayLabel,
+    formatDelta,
+    formatGuaranies,
+    formatInteger,
+    formatPercent,
+    formatVitalValue,
+    funnelConversions,
+    isAnalyticsConfigured,
+    isBlockAvailable,
+    isBlockDegraded,
+    normalizeDays,
+    rankProducts,
+    seriesDayDelta,
+  } from '../../lib/admin-analytics';
+  import type {
+    AnalyticsDays,
+    OverviewPayload,
+    ProductsPayload,
+    TrafficBlock,
+  } from '../../lib/admin-analytics';
+
+  const API_URL = getApiUrl();
+
+  // S7 event names → dashboard labels.
+  const EVENT_LABELS: Record<string, string> = {
+    product_view: 'Vista de producto',
+    add_to_cart: 'Agregar al carrito',
+    remove_from_cart: 'Quitar del carrito',
+    search: 'Búsqueda',
+    wishlist_add: 'Favoritos',
+    checkout_whatsapp: 'Checkout WhatsApp',
+  };
+
+  const DEVICE_LABELS: Record<string, string> = {
+    mobile: 'Móvil',
+    tablet: 'Tablet',
+    desktop: 'Escritorio',
+  };
+
+  const NO_CREDENTIALS_MESSAGE =
+    'Las credenciales de analítica (CF_ANALYTICS_TOKEN / CF_ACCOUNT_ID) no están configuradas en el backend, así que no hay datos de tráfico, embudo ni vistas de producto. Los pedidos e ingresos vienen de la base de datos y sí se muestran.';
+
+  const NO_SEARCH_BLOCK_MESSAGE =
+    'La respuesta del backend todavía no incluye las búsquedas.';
+
+  let currentDays: AnalyticsDays = DEFAULT_ANALYTICS_DAYS;
+  let requestId = 0;
+
+  const $ = (id: string) => document.getElementById(id);
+
+  function setText(id: string, value: string) {
+    const el = $(id);
+    if (el) el.textContent = value;
+  }
+
+  function setHtml(id: string, value: string) {
+    const el = $(id);
+    if (el) el.innerHTML = value;
+  }
+
+  /**
+   * Why a block is not rendered: missing credentials (S11) is a different
+   * story from a block the backend explicitly degraded.
+   */
+  function blockUnavailableMessage(
+    payload: OverviewPayload,
+    blockLabel: string
+  ): string {
+    return isAnalyticsConfigured(payload)
+      ? `El bloque de ${blockLabel} no vino en esta respuesta: el backend lo marcó como no disponible.`
+      : NO_CREDENTIALS_MESSAGE;
+  }
+
+  function emptyRow(message: string): string {
+    return `<li class="panel-empty">${escapeHtml(message)}</li>`;
+  }
+
+  // ─── State banner ───────────────────────────────────────────
+
+  function showNotice(html: string, kind: 'loading' | 'warn' | 'info' | 'error') {
+    const notice = $('analytics-notice');
+    if (!notice) return;
+    notice.className = `analytics-notice analytics-notice--${kind}`;
+    notice.innerHTML = html;
+    notice.hidden = false;
+  }
+
+  function setRetryVisible(visible: boolean) {
+    const retry = $('analytics-retry');
+    if (retry) retry.hidden = !visible;
+  }
+
+  function setContentVisible(visible: boolean) {
+    const content = $('analytics-content');
+    if (content) content.hidden = !visible;
+  }
+
+  // ─── Rendering ──────────────────────────────────────────────
+
+  function renderChart(
+    traffic: TrafficBlock | null,
+    available: boolean,
+    unavailableMessage: string
+  ) {
+    const container = $('traffic-chart');
+    if (!container) return;
+
+    if (!available) {
+      container.innerHTML = `<p class="panel-empty">${escapeHtml(unavailableMessage)}</p>`;
+      return;
+    }
+
+    const series = Array.isArray(traffic?.series) ? traffic!.series : [];
+    if (series.length === 0) {
+      container.innerHTML = '<p class="panel-empty">Sin datos de tráfico en este rango.</p>';
+      return;
+    }
+
+    const width = 960;
+    const height = 200;
+    const pageviews = series.map((point) => point.pageviews);
+    const visits = series.map((point) => point.visits);
+    // Both series share one vertical scale so the bars and the line compare.
+    const max = Math.max(0, ...pageviews, ...visits);
+
+    const bars = buildBars(pageviews, width, height, 2, max);
+    const rects = bars
+      .map(
+        (bar) =>
+          `<rect class="chart-bar" x="${bar.x}" y="${bar.y}" width="${bar.width}" height="${bar.height}"></rect>`
+      )
+      .join('');
+
+    const line = `<polyline class="chart-line" fill="none" points="${buildPolylinePoints(
+      visits,
+      width,
+      height,
+      max
+    )}"></polyline>`;
+
+    const labelEvery = Math.max(1, Math.ceil(series.length / 7));
+    const labels = series
+      .map((point, index) => {
+        if (index % labelEvery !== 0 && index !== series.length - 1) return '';
+        const bar = bars[index];
+        const x = bar ? bar.x + bar.width / 2 : 0;
+        return `<text class="chart-axis" x="${x}" y="${height + 18}" text-anchor="middle">${escapeHtml(
+          formatDayLabel(point.date)
+        )}</text>`;
+      })
+      .join('');
+
+    container.innerHTML = `<svg viewBox="0 0 ${width} ${height + 28}" role="img" aria-label="Páginas vistas y visitas por día">${rects}${line}${labels}</svg>`;
+  }
+
+  function renderFunnel(
+    payload: OverviewPayload,
+    available: boolean,
+    unavailableMessage: string
+  ) {
+    if (!available) {
+      setText('funnel-summary', '');
+      setHtml('funnel-steps', emptyRow(unavailableMessage));
+      return;
+    }
+
+    const steps = buildFunnelSteps(payload.funnel);
+    const conversion = funnelConversions(payload.funnel);
+
+    setText(
+      'funnel-summary',
+      steps.length > 0
+        ? `Vista → carrito: ${formatPercent(conversion.viewToCart)} · Carrito → checkout: ${formatPercent(
+            conversion.cartToCheckout
+          )}`
+        : ''
+    );
+
+    if (steps.length === 0) {
+      setHtml('funnel-steps', emptyRow('Sin datos de embudo en este rango.'));
+      return;
+    }
+
+    setHtml(
+      'funnel-steps',
+      steps
+        .map((step) => {
+          const label = EVENT_LABELS[step.name] ?? step.name;
+          const conversionLabel =
+            step.conversionFromPrevious === null
+              ? '—'
+              : formatPercent(step.conversionFromPrevious);
+          return `<li class="funnel-row"><span class="funnel-name">${escapeHtml(label)}</span><span class="funnel-count">${formatInteger(
+            step.events
+          )} eventos · ${formatInteger(step.sessions)} sesiones</span><span class="funnel-conv">${conversionLabel}</span></li>`;
+        })
+        .join('')
+    );
+  }
+
+  function renderProducts(payload: ProductsPayload) {
+    const container = $('products-table');
+    if (!container) return;
+
+    const rows = rankProducts(payload.products);
+
+    // views/adds come from Analytics Engine: when that block is degraded or the
+    // backend is unconfigured they are unknown, not zero.
+    const aeAvailable =
+      isBlockAvailable(payload, 'traffic') && isBlockAvailable(payload, 'products');
+    const unknown = '—';
+
+    if (rows.length === 0) {
+      const message = aeAvailable
+        ? 'Sin productos con vistas o ventas en este rango.'
+        : 'Sin ventas de productos en este rango. Las vistas y los agregados al carrito requieren las credenciales de analítica.';
+      container.innerHTML = `<p class="panel-empty">${escapeHtml(message)}</p>`;
+      return;
+    }
+
+    const header = `<tr><th>Producto</th><th class="num">Vistas</th><th class="num">Al carrito</th><th class="num">Vendidos</th><th class="num">Ingresos</th><th class="num">Vista → carrito</th><th class="num">Carrito → vendido</th></tr>`;
+    const body = rows
+      .map(
+        (row) => `<tr>
+          <td>${escapeHtml(row.name || row.slug)}</td>
+          <td class="num">${aeAvailable ? formatInteger(row.views) : unknown}</td>
+          <td class="num">${aeAvailable ? formatInteger(row.adds) : unknown}</td>
+          <td class="num">${formatInteger(row.unitsSold)}</td>
+          <td class="num">${formatGuaranies(row.revenue)}</td>
+          <td class="num">${aeAvailable ? formatPercent(row.viewToCart) : unknown}</td>
+          <td class="num">${aeAvailable ? formatPercent(row.cartToSold) : unknown}</td>
+        </tr>`
+      )
+      .join('');
+
+    container.innerHTML = `<div class="table-wrap"><table class="analytics-table"><thead>${header}</thead><tbody>${body}</tbody></table></div>`;
+  }
+
+  function renderRank(
+    id: string,
+    items: Array<{ label: string; value: string }> | null,
+    fallbackMessage: string
+  ) {
+    if (items === null) {
+      setHtml(id, emptyRow(fallbackMessage));
+      return;
+    }
+    if (items.length === 0) {
+      setHtml(id, emptyRow('Sin datos en este rango.'));
+      return;
+    }
+    setHtml(
+      id,
+      items
+        .map(
+          (item) =>
+            `<li class="rank-row"><span class="rank-label">${escapeHtml(
+              item.label
+            )}</span><span class="rank-value">${escapeHtml(item.value)}</span></li>`
+        )
+        .join('')
+    );
+  }
+
+  function renderTrafficLists(
+    payload: OverviewPayload,
+    available: boolean,
+    unavailableMessage: string
+  ) {
+    const traffic = available ? payload.traffic ?? null : null;
+    const missing = unavailableMessage;
+
+    renderRank(
+      'top-paths',
+      traffic && Array.isArray(traffic.topPaths)
+        ? traffic.topPaths.map((entry) => ({
+            label: entry.path,
+            value: formatInteger(entry.pageviews),
+          }))
+        : null,
+      missing
+    );
+
+    renderRank(
+      'referrers',
+      traffic && Array.isArray(traffic.referrers)
+        ? traffic.referrers.map((entry) => ({
+            label: entry.host,
+            value: formatInteger(entry.pageviews),
+          }))
+        : null,
+      missing
+    );
+
+    renderRank(
+      'top-searches',
+      traffic && Array.isArray(traffic.searches)
+        ? traffic.searches.map((entry) => ({
+            label: entry.term,
+            value: formatInteger(entry.count),
+          }))
+        : null,
+      NO_SEARCH_BLOCK_MESSAGE
+    );
+
+    renderRank(
+      'zero-searches',
+      traffic && Array.isArray(traffic.zeroResultSearches)
+        ? traffic.zeroResultSearches.map((entry) => ({
+            label: entry.term,
+            value: formatInteger(entry.count),
+          }))
+        : null,
+      NO_SEARCH_BLOCK_MESSAGE
+    );
+
+    renderRank(
+      'devices',
+      traffic && Array.isArray(traffic.devices)
+        ? traffic.devices.map((entry) => ({
+            label: DEVICE_LABELS[entry.type] ?? entry.type,
+            value: formatInteger(entry.visits),
+          }))
+        : null,
+      missing
+    );
+
+    renderRank(
+      'countries',
+      traffic && Array.isArray(traffic.countries)
+        ? traffic.countries.map((entry) => ({
+            label: entry.name,
+            value: formatInteger(entry.visits),
+          }))
+        : null,
+      missing
+    );
+
+    renderRank(
+      'vitals',
+      traffic && Array.isArray(traffic.vitals)
+        ? traffic.vitals.map((entry) => ({
+            label: entry.metric,
+            value: formatVitalValue(entry.metric, entry.p75),
+          }))
+        : null,
+      missing
+    );
+  }
+
+  /**
+   * "▲ +20,0% vs. día anterior". Needs at least two days, otherwise the
+   * comparison would invent a 0% change out of a single point.
+   */
+  function deltaText<T extends object>(
+    series: readonly T[] | null | undefined,
+    metric: keyof T & string
+  ): string {
+    if (!Array.isArray(series) || series.length < 2) return '';
+    return `${formatDelta(seriesDayDelta(series, metric))} vs. día anterior`;
+  }
+
+  function renderKpis(
+    payload: OverviewPayload,
+    trafficAvailable: boolean,
+    traffic: TrafficBlock | null
+  ) {
+    // Orders come from D1, so they stay available when only the Analytics
+    // Engine credentials are missing (S11). Only an explicit degradation hides them.
+    const orders =
+      payload.orders != null && !isBlockDegraded(payload, 'orders')
+        ? payload.orders
+        : null;
+
+    setText('kpi-pageviews', traffic ? formatInteger(traffic.pageviews) : '—');
+    setText('kpi-visits', traffic ? formatInteger(traffic.visits) : '—');
+    setText('kpi-orders', orders ? formatInteger(orders.total) : '—');
+    setText('kpi-revenue', orders ? formatGuaranies(orders.revenue) : '—');
+
+    setText(
+      'delta-pageviews',
+      trafficAvailable && traffic ? deltaText(traffic.series, 'pageviews') : ''
+    );
+    setText(
+      'delta-visits',
+      trafficAvailable && traffic ? deltaText(traffic.series, 'visits') : ''
+    );
+    setText('delta-orders', orders ? deltaText(orders.series, 'count') : '');
+    setText('delta-revenue', orders ? deltaText(orders.series, 'revenue') : '');
+  }
+
+  function render(overview: OverviewPayload, products: ProductsPayload) {
+    const configured = isAnalyticsConfigured(overview) && isAnalyticsConfigured(products);
+    const trafficAvailable =
+      configured && overview.traffic != null && isBlockAvailable(overview, 'traffic');
+    const funnelAvailable =
+      configured && overview.funnel != null && isBlockAvailable(overview, 'funnel');
+    const traffic = overview.traffic ?? null;
+
+    // ── state banner ──
+    const notes: string[] = [];
+    if (!configured) notes.push(escapeHtml(NO_CREDENTIALS_MESSAGE));
+
+    const degradedLabels = Array.from(
+      new Set([
+        ...describeDegradedBlocks(overview.degraded),
+        ...describeDegradedBlocks(products.degraded),
+      ])
+    );
+    if (degradedLabels.length > 0) {
+      notes.push(
+        `Bloques que el backend marcó como no disponibles: ${escapeHtml(
+          degradedLabels.join(', ')
+        )}.`
+      );
+    }
+
+    if (notes.length > 0) {
+      showNotice(notes.join(' '), 'warn');
+    } else {
+      const notice = $('analytics-notice');
+      if (notice) notice.hidden = true;
+    }
+
+    // ── range ──
+    const range = overview.range ?? buildDateRange(currentDays);
+    setText(
+      'analytics-range',
+      `Del ${formatDayLabel(range.from, { withYear: true })} al ${formatDayLabel(range.to, {
+        withYear: true,
+      })} (${range.days} días)`
+    );
+
+    renderKpis(overview, trafficAvailable, traffic);
+    renderChart(
+      traffic,
+      trafficAvailable,
+      blockUnavailableMessage(overview, 'tráfico')
+    );
+    renderFunnel(
+      overview,
+      funnelAvailable,
+      blockUnavailableMessage(overview, 'embudo')
+    );
+    renderProducts(products);
+    renderTrafficLists(
+      overview,
+      trafficAvailable,
+      blockUnavailableMessage(overview, 'tráfico')
+    );
+
+    setRetryVisible(false);
+    setContentVisible(true);
+  }
+
+  // ─── Data loading ───────────────────────────────────────────
+
+  async function loadAnalytics() {
+    const request = ++requestId;
+    setRetryVisible(false);
+    setContentVisible(false);
+    showNotice('Cargando analítica…', 'loading');
+
+    try {
+      const [overviewRes, productsRes] = await Promise.all([
+        fetch(buildAnalyticsUrl(API_URL, 'overview', currentDays), {
+          credentials: 'include',
+        }),
+        fetch(buildAnalyticsUrl(API_URL, 'products', currentDays), {
+          credentials: 'include',
+        }),
+      ]);
+
+      if (request !== requestId) return;
+
+      if (overviewRes.status === 401 || productsRes.status === 401) {
+        window.location.href = '/login';
+        return;
+      }
+
+      // Both endpoints are behind requireAdmin on the Worker.
+      if (overviewRes.status === 403 || productsRes.status === 403) {
+        showNotice(
+          'No tenés permisos para ver la analítica. Se requiere rol de administrador.',
+          'error'
+        );
+        setContentVisible(false);
+        return;
+      }
+
+      if (!overviewRes.ok || !productsRes.ok) {
+        throw new Error(`respuesta ${overviewRes.status}/${productsRes.status}`);
+      }
+
+      const overview = (await overviewRes.json()) as OverviewPayload;
+      const products = (await productsRes.json()) as ProductsPayload;
+
+      if (request !== requestId) return;
+
+      render(overview, products);
+    } catch (error) {
+      if (request !== requestId) return;
+      const detail = error instanceof Error ? ` (${error.message})` : '';
+      showNotice(`No se pudo cargar la analítica${escapeHtml(detail)}.`, 'error');
+      setRetryVisible(true);
+      setContentVisible(false);
+    }
+  }
+
+  // ─── Wiring ─────────────────────────────────────────────────
+
+  function syncRangeButtons() {
+    document.querySelectorAll<HTMLButtonElement>('.range-btn').forEach((button) => {
+      const isActive = normalizeDays(button.dataset.days) === currentDays;
+      button.classList.toggle('is-active', isActive);
+      button.setAttribute('aria-pressed', String(isActive));
+    });
+  }
+
+  function initAdminAnalytics() {
+    const content = $('analytics-content');
+    if (!content) return;
+    // ClientRouter can fire page-load more than once for the same DOM.
+    if (content.dataset.bound === '1') return;
+    content.dataset.bound = '1';
+
+    currentDays = DEFAULT_ANALYTICS_DAYS;
+    syncRangeButtons();
+
+    document.querySelectorAll<HTMLButtonElement>('.range-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const days = normalizeDays(button.dataset.days);
+        if (days === currentDays) return;
+        currentDays = days;
+        syncRangeButtons();
+        loadAnalytics();
+      });
+    });
+
+    $('analytics-retry')?.addEventListener('click', () => {
+      loadAnalytics();
+    });
+
+    loadAnalytics();
+  }
+
+  // ClientRouter re-executes this script per navigation: replace the previous
+  // listener instead of stacking one per visit.
+  if (window.__adminAnalyticsInit) {
+    document.removeEventListener('astro:page-load', window.__adminAnalyticsInit);
+  }
+  window.__adminAnalyticsInit = initAdminAnalytics;
+  document.addEventListener('astro:page-load', window.__adminAnalyticsInit);
+</script>
+
+<style>
+  .analytics-content[hidden] {
+    display: none;
+  }
+
+  .analytics-range {
+    color: var(--on-surface-variant);
+    margin-bottom: var(--space-md);
+  }
+
+  #analytics-retry[hidden] {
+    display: none;
+  }
+
+  .range-btn.is-active {
+    border-color: var(--primary);
+    color: var(--primary);
+    background-color: var(--primary-10);
+  }
+
+  .analytics-notice {
+    padding: var(--space-md);
+    margin-bottom: var(--space-lg);
+    border: 1px solid rgba(62, 72, 80, 0.3);
+    color: var(--on-surface-variant);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .analytics-notice[hidden] {
+    display: none;
+  }
+  .analytics-notice--loading {
+    border-color: rgba(130, 207, 255, 0.3);
+  }
+  .analytics-notice--info {
+    border-color: rgba(130, 207, 255, 0.3);
+    color: var(--on-surface);
+  }
+  .analytics-notice--warn {
+    border-color: rgba(213, 202, 0, 0.5);
+    background-color: rgba(213, 202, 0, 0.06);
+    color: var(--tertiary);
+  }
+  .analytics-notice--error {
+    border-color: rgba(255, 180, 171, 0.5);
+    background-color: rgba(255, 180, 171, 0.08);
+    color: var(--error);
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 16px;
+    margin-bottom: var(--space-lg);
+  }
+  .kpi-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    background-color: var(--surface-container);
+    border: 1px solid rgba(62, 72, 80, 0.3);
+  }
+  .kpi-label {
+    color: var(--on-surface-variant);
+  }
+  .kpi-value {
+    font-family: var(--font-mono);
+    font-size: 26px;
+    line-height: 1.1;
+    color: var(--on-surface);
+  }
+  .kpi-delta {
+    color: var(--on-surface-variant);
+  }
+
+  .analytics-panel {
+    padding: 16px;
+    margin-bottom: var(--space-lg);
+    background-color: var(--surface-container);
+    border: 1px solid rgba(62, 72, 80, 0.3);
+  }
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-md);
+    flex-wrap: wrap;
+    margin-bottom: var(--space-md);
+  }
+  .panel-title {
+    color: var(--primary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: var(--space-md);
+  }
+  .panel-header .panel-title {
+    margin-bottom: 0;
+  }
+  .panel-note {
+    color: var(--on-surface-variant);
+  }
+  .chart-legend {
+    display: flex;
+    gap: var(--space-md);
+    color: var(--on-surface-variant);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend-swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+  }
+  .legend-swatch--bars {
+    background-color: rgba(130, 207, 255, 0.35);
+    border: 1px solid rgba(130, 207, 255, 0.6);
+  }
+  .legend-swatch--line {
+    background-color: var(--tertiary);
+  }
+
+  .analytics-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+  }
+
+  /* JS-rendered markup: Astro scoped styles never reach innerHTML output. */
+  :global(.chart svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  :global(.chart-bar) {
+    fill: rgba(130, 207, 255, 0.35);
+    stroke: rgba(130, 207, 255, 0.6);
+    stroke-width: 1;
+  }
+  :global(.chart-line) {
+    stroke: var(--tertiary);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  :global(.chart-axis) {
+    fill: var(--on-surface-variant);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  :global(.panel-empty) {
+    margin: 0;
+    padding: 8px 0;
+    color: var(--on-surface-variant);
+    font-size: 13px;
+    list-style: none;
+  }
+  :global(.funnel-list) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  :global(.funnel-row) {
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) 2fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(62, 72, 80, 0.2);
+    font-size: 14px;
+  }
+  :global(.funnel-name) {
+    color: var(--on-surface);
+  }
+  :global(.funnel-count) {
+    color: var(--on-surface-variant);
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  :global(.funnel-conv) {
+    color: var(--primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    text-align: right;
+  }
+  :global(.rank-list) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  :global(.rank-row) {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(62, 72, 80, 0.2);
+    font-size: 14px;
+  }
+  :global(.rank-label) {
+    color: var(--on-surface);
+    overflow-wrap: anywhere;
+  }
+  :global(.rank-value) {
+    color: var(--primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  :global(.table-wrap) {
+    overflow-x: auto;
+  }
+  :global(.analytics-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  :global(.analytics-table th) {
+    padding: 8px;
+    text-align: left;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--on-surface-variant);
+    border-bottom: 1px solid rgba(62, 72, 80, 0.3);
+    white-space: nowrap;
+  }
+  :global(.analytics-table td) {
+    padding: 8px;
+    color: var(--on-surface);
+    border-bottom: 1px solid rgba(62, 72, 80, 0.2);
+  }
+  :global(.analytics-table .num) {
+    text-align: right;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+</style>
