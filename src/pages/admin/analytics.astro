@@ -180,6 +180,9 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     'La respuesta del backend todavía no incluye las búsquedas.';
 
   let currentDays: AnalyticsDays = DEFAULT_ANALYTICS_DAYS;
+
+  /** Upper bound for the two dashboard requests, so a stalled fetch cannot hang the page. */
+  const LOAD_TIMEOUT_MS = 15000;
   let requestId = 0;
 
   const $ = (id: string) => document.getElementById(id);
@@ -597,13 +600,16 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     setContentVisible(false);
     showNotice('Cargando analítica…', 'loading');
 
+    const signal = timeoutSignal();
     try {
       const [overviewRes, productsRes] = await Promise.all([
         fetch(buildAnalyticsUrl(API_URL, 'overview', currentDays), {
           credentials: 'include',
+          signal,
         }),
         fetch(buildAnalyticsUrl(API_URL, 'products', currentDays), {
           credentials: 'include',
+          signal,
         }),
       ]);
 
@@ -636,11 +642,26 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       render(overview, products);
     } catch (error) {
       if (request !== requestId) return;
-      const detail = error instanceof Error ? ` (${error.message})` : '';
-      showNotice(`No se pudo cargar la analítica${escapeHtml(detail)}.`, 'error');
+      // A hung connection would otherwise leave the page on "Cargando…"
+      // forever with no retry button, because only this catch reveals it.
+      const timedOut = error instanceof Error && error.name === 'AbortError';
+      showNotice(
+        timedOut
+          ? 'La consulta tardó demasiado. Probá de nuevo.'
+          : `No se pudo cargar la analítica${escapeHtml(
+              error instanceof Error ? ` (${error.message})` : ''
+            )}.`,
+        'error'
+      );
       setRetryVisible(true);
       setContentVisible(false);
     }
+  }
+
+  /** Abort the load after `LOAD_TIMEOUT_MS` so a stalled request cannot hang the page. */
+  function timeoutSignal(): AbortSignal | undefined {
+    const timeout = (AbortSignal as { timeout?: (ms: number) => AbortSignal }).timeout;
+    return typeof timeout === 'function' ? timeout.call(AbortSignal, LOAD_TIMEOUT_MS) : undefined;
   }
 
   // ─── Wiring ─────────────────────────────────────────────────
