@@ -152,14 +152,14 @@ export function formatVitalValue(metric: string, value: unknown): string {
 }
 
 /**
- * S9 `conversion` values are ratios (0..1). A value that is already a
- * percentage is passed through, so the page renders sanely either way.
- * Unknown or negative input is 0; the result never exceeds 100.
+ * S9 `conversion` values are ratios in 0..1, and only ratios. A value above 1
+ * is out of contract, so it renders as 100% — an implausible enough number to
+ * be visible — instead of being silently reinterpreted as a percentage, which
+ * would make a backend regression look plausible.
  */
 export function ratioToPercent(ratio: number | null | undefined): number {
   if (typeof ratio !== "number" || !Number.isFinite(ratio) || ratio < 0) return 0;
-  const percent = ratio <= 1 ? ratio * 100 : ratio;
-  return round1(Math.min(100, percent));
+  return round1(Math.min(1, ratio) * 100);
 }
 
 // ─── S9 funnel ──────────────────────────────────────────────
@@ -198,8 +198,14 @@ export function buildFunnelSteps(
     }
 
     const previousEvents = finiteOrZero(steps[index - 1]?.events);
+    // Capped at 100 because a session can legitimately skip a step (a deep link
+    // straight to add-to-cart), which makes the event ratio exceed 1. The
+    // summary line in the same panel uses clamped session ratios, so an
+    // uncapped step row would contradict it.
     const conversion =
-      previousEvents > 0 ? round1((events / previousEvents) * 100) : 0;
+      previousEvents > 0
+        ? Math.min(100, round1((events / previousEvents) * 100))
+        : 0;
     return { name, events, sessions, conversionFromPrevious: conversion };
   });
 }
@@ -273,10 +279,14 @@ export function decorateProducts(
   });
 }
 
-/** Copy sorted by views, then revenue, descending (input is not mutated). */
+/** Copy sorted by views, then revenue, then slug — all descending/ascending as
+ * the backend does, so a tie cannot depend on sort stability. */
 export function rankProducts(products: ProductApi[] | null | undefined): ProductView[] {
   return decorateProducts(products).sort(
-    (a, b) => b.views - a.views || b.revenue - a.revenue
+    (a, b) =>
+      b.views - a.views ||
+      b.revenue - a.revenue ||
+      a.slug.localeCompare(b.slug)
   );
 }
 

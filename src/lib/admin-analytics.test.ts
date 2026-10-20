@@ -214,9 +214,12 @@ describe("ratioToPercent", () => {
     expect(ratioToPercent(0)).toBe(0);
   });
 
-  it("passes an already-percent value through and clamps it", () => {
-    expect(ratioToPercent(45.5)).toBe(45.5);
+  it("never treats a value above 1 as a percentage: the wire contract is a ratio", () => {
+    // S9 freezes conversions as ratios in 0..1. A backend that regressed to
+    // percentages would render an obviously wrong 100%, not a plausible 45,5%.
+    expect(ratioToPercent(45.5)).toBe(100);
     expect(ratioToPercent(180)).toBe(100);
+    expect(ratioToPercent(1.0001)).toBe(100);
   });
 
   it("treats unknown or negative ratios as zero", () => {
@@ -265,6 +268,20 @@ describe("buildFunnelSteps", () => {
     });
     expect(steps[0].conversionFromPrevious).toBeNull();
     expect(steps[1].conversionFromPrevious).toBe(0);
+  });
+
+  it("caps the per-step conversion at 100% when a later step has more events", () => {
+    // A deep link straight to add-to-cart legitimately skips product_view, so
+    // the event ratio can exceed 1. The summary line uses clamped session
+    // ratios, so an uncapped step row would contradict it in the same panel.
+    const steps = buildFunnelSteps({
+      steps: [
+        { name: "product_view", events: 10, sessions: 10 },
+        { name: "add_to_cart", events: 15, sessions: 12 },
+      ],
+      conversion: { viewToCart: 1, cartToCheckout: 0 },
+    });
+    expect(steps[1].conversionFromPrevious).toBe(100);
   });
 
   it("returns an empty list for a missing funnel", () => {
@@ -340,6 +357,22 @@ describe("decorateProducts / rankProducts", () => {
     const ranked = rankProducts(rows);
     expect(ranked.map((r) => r.slug)).toEqual(["a", "b"]);
     expect(rows.map((r) => r.slug)).toEqual(["b", "a"]);
+  });
+
+  it("breaks a views+revenue tie by slug so the order is deterministic", () => {
+    // The backend sorts by (views desc, revenue desc, slug asc); without the
+    // tiebreaker the rendered table would depend on sort stability alone.
+    const tied = [
+      { slug: "zebra", name: "Z", views: 7, adds: 1, unitsSold: 1, revenue: 100 },
+      { slug: "alfa", name: "A", views: 7, adds: 1, unitsSold: 1, revenue: 100 },
+      { slug: "mango", name: "M", views: 7, adds: 1, unitsSold: 1, revenue: 100 },
+    ];
+    expect(rankProducts(tied).map((r) => r.slug)).toEqual(["alfa", "mango", "zebra"]);
+    expect(rankProducts([...tied].reverse()).map((r) => r.slug)).toEqual([
+      "alfa",
+      "mango",
+      "zebra",
+    ]);
   });
 });
 
