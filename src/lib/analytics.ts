@@ -46,6 +46,20 @@ const FLUSH_DELAY_MS = 2000;
 const MAX_BATCH = 50;
 
 /**
+ * Wire field caps, mirroring `eventSchema` in the Worker's routes/events.ts.
+ * The endpoint rejects the WHOLE batch when a single event is invalid, so an
+ * over-long search term would otherwise discard every event queued with it.
+ * Clamping here keeps the batch deliverable instead of dropping it.
+ */
+const MAX_PATH = 512;
+const MAX_SLUG = 200;
+const MAX_TERM = 200;
+
+function clampString(value: string, limit: number): string {
+  return value.length > limit ? value.slice(0, limit) : value;
+}
+
+/**
  * Caller-facing props. Long names here, short keys on the wire (S8): the
  * mapping lives in `buildEvent()` and nowhere else.
  */
@@ -168,11 +182,14 @@ function sessionId(): string {
 function putString(event: WireEvent, key: 'ps' | 'cs' | 'st', value: unknown): void {
   // Empty strings are meaningful (S14: category slug is '' when the payload
   // does not expose one), so only non-strings are dropped.
-  if (typeof value === 'string') event[key] = value;
+  if (typeof value !== 'string') return;
+  event[key] = clampString(value, key === 'st' ? MAX_TERM : MAX_SLUG);
 }
 
 function putNumber(event: WireEvent, key: 'q' | 'up' | 'v' | 'sr', value: unknown): void {
-  if (typeof value === 'number' && Number.isFinite(value)) event[key] = value;
+  // The backend schema requires nonnegative finite numbers; a negative value
+  // would poison the batch exactly like an over-long string.
+  if (typeof value === 'number' && Number.isFinite(value)) event[key] = Math.max(0, value);
 }
 
 /** Map caller props onto the frozen S8 short keys. */
@@ -180,7 +197,10 @@ function buildEvent(name: string, props: AnalyticsProps): WireEvent {
   const event: WireEvent = {
     n: name,
     t: Date.now(),
-    p: typeof props.path === 'string' && props.path.length > 0 ? props.path : currentPath(),
+    p: clampString(
+      typeof props.path === 'string' && props.path.length > 0 ? props.path : currentPath(),
+      MAX_PATH
+    ),
     s: sessionId(),
   };
 

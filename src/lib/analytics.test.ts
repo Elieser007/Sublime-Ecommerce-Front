@@ -296,6 +296,34 @@ describe('payload', () => {
     });
   });
 
+  it('clamps over-long fields to the backend caps instead of poisoning the batch', async () => {
+    // The endpoint rejects the WHOLE batch on one invalid event, so an
+    // over-long search term would silently discard up to 10 queued events.
+    analytics.initAnalytics();
+    analytics.track('search', {
+      path: `/${'a'.repeat(2000)}`,
+      productSlug: 'p'.repeat(500),
+      categorySlug: 'c'.repeat(500),
+      searchTerm: 'x'.repeat(500),
+      quantity: -3,
+      unitPrice: -1,
+      value: -1,
+      searchResults: -5,
+    });
+    analytics.flush();
+
+    const event = (await beaconBody()).e[0];
+    expect(event.p).toHaveLength(512);
+    expect(event.ps).toHaveLength(200);
+    expect(event.cs).toHaveLength(200);
+    expect(event.st).toHaveLength(200);
+    // The backend schema requires nonnegative numbers.
+    expect(event.q).toBe(0);
+    expect(event.up).toBe(0);
+    expect(event.v).toBe(0);
+    expect(event.sr).toBe(0);
+  });
+
   it('omits optional keys instead of sending undefined', async () => {
     vi.useFakeTimers();
     analytics.initAnalytics();
