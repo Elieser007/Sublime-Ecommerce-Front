@@ -1,5 +1,10 @@
 import type { PriceTier } from './public-api';
 import { getTierForQuantity, formatTierLabel } from './price-utils';
+import {
+  normalizeVolumeModifiers,
+  sumModifiers,
+  type VolumeModifier,
+} from './attribute-volume-matrix';
 
 export type CartAttributeValue = string | { value_id: string } | null | undefined;
 
@@ -8,6 +13,8 @@ export type SelectedAttributes = Record<string, {
   label: string;
   raw_value: string;
   price_modifier?: number;
+  /** Overrides por volumen de la matriz (ausente en items viejos = global). */
+  volume_modifiers?: VolumeModifier[];
   type_name?: string;
 }>;
 
@@ -111,12 +118,27 @@ export function sanitizePrice(p: number): number {
   return Number.isFinite(p) ? p : 0;
 }
 
+/**
+ * Volumen (min_quantity del tier aplicable) que gobierna la matriz. Cuando no
+ * hay tier aplicable se usa un valor que nunca matchea un override (≤ 0), de
+ * modo que el modifier global actual sea el que manda.
+ */
+function getMatrixTierQty(item: CartItem): number {
+  const tier = getApplicableTier(item);
+  if (tier) return tier.min_quantity;
+  const stored = Number(item.selected_tier_min_qty);
+  return Number.isInteger(stored) ? stored : 0;
+}
+
+/**
+ * Modifiers de los atributos seleccionados resueltos con la matriz
+ * variedad × volumen: override del volumen aplicable ?? modifier global.
+ * Items viejos (sin `volume_modifiers`) conservan su comportamiento actual.
+ */
 function getSurcharges(item: CartItem): number {
   if (!item.selected_attributes) return 0;
-  return Object.values(item.selected_attributes).reduce((sum, attr) => {
-    const mod = attr.price_modifier;
-    return sum + (Number.isFinite(mod) ? (mod as number) : 0);
-  }, 0);
+  const tierQty = getMatrixTierQty(item);
+  return sumModifiers(Object.values(item.selected_attributes), tierQty);
 }
 
 export function getApplicableTier(item: CartItem): PriceTier | null {
@@ -186,6 +208,25 @@ export function migrateCart(cart: CartItem[]): CartItem[] {
         composite_key: getCartKey(item.id, item.selected_attributes),
         price_tiers: item.price_tiers || [],
       };
+    }
+
+    // Matriz variedad × volumen: normaliza los overrides por atributo. Los
+    // items viejos (sin la clave) quedan intactos y siguen usando el global.
+    if (next.selected_attributes) {
+      let attrsChanged = false;
+      const attrs: SelectedAttributes = {};
+      for (const [moduleId, attr] of Object.entries(next.selected_attributes)) {
+        if (attr && attr.volume_modifiers !== undefined) {
+          const normalized = normalizeVolumeModifiers(attr.volume_modifiers, String((attr as any)?.value_id ?? ''));
+          if (JSON.stringify(normalized) !== JSON.stringify(attr.volume_modifiers)) {
+            attrsChanged = true;
+          }
+          attrs[moduleId] = { ...attr, volume_modifiers: normalized };
+        } else {
+          attrs[moduleId] = attr;
+        }
+      }
+      if (attrsChanged) next = { ...next, selected_attributes: attrs };
     }
 
     const qty = sanitizeQuantity(next.quantity);

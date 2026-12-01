@@ -291,6 +291,81 @@ describe('cart-utils', () => {
     });
   });
 
+  describe('getEffectivePrice (matriz variedad × volumen)', () => {
+    const tiers = [
+      { id: 't1', branch_id: 'b1', branch_name: 'B', min_quantity: 1, price: 20000 },
+      { id: 't2', branch_id: 'b1', branch_name: 'B', min_quantity: 12, price: 18000 },
+    ];
+    const overrides = [
+      { value_id: 'v-frutal', min_quantity: 1, price_modifier: 5000 },
+      { value_id: 'v-frutal', min_quantity: 12, price_modifier: 1000 },
+    ];
+
+    it('usa el override del volumen aplicable en lugar del modifier global', () => {
+      const item = {
+        id: '1', name: 'Relleno', price: 20000, image: 'x', quantity: 12, price_tiers: tiers,
+        selected_attributes: {
+          'mod-fill': { value_id: 'v-frutal', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000, volume_modifiers: overrides },
+        },
+      } as any;
+      expect(getEffectivePrice(item)).toBe(19000);
+      expect(getItemTotal(item)).toBe(228000);
+    });
+
+    it('cae al global cuando el volumen aplicable no tiene override', () => {
+      const soloVolumen1 = [{ value_id: 'v-frutal', min_quantity: 1, price_modifier: 5000 }];
+      const item = {
+        id: '1', name: 'Relleno', price: 20000, image: 'x', quantity: 12, price_tiers: tiers,
+        selected_attributes: {
+          'mod-fill': { value_id: 'v-frutal', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000, volume_modifiers: soloVolumen1 },
+        },
+      } as any;
+      expect(getEffectivePrice(item)).toBe(23000);
+    });
+
+    it('items viejos sin volume_modifiers conservan el comportamiento actual', () => {
+      const item = {
+        id: '1', name: 'Relleno', price: 20000, image: 'x', quantity: 12, price_tiers: tiers,
+        selected_attributes: {
+          'mod-fill': { value_id: 'v-frutal', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000 },
+        },
+      } as any;
+      expect(getEffectivePrice(item)).toBe(23000);
+    });
+
+    it('suma el override por variedad de CADA atributo seleccionado', () => {
+      const item = {
+        id: '1', name: 'Relleno', price: 20000, image: 'x', quantity: 12, price_tiers: tiers,
+        selected_attributes: {
+          'mod-fill': { value_id: 'v-frutal', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000, volume_modifiers: overrides },
+          'mod-size': { value_id: 'v-g', label: 'G', raw_value: 'g', price_modifier: 700 },
+        },
+      } as any;
+      expect(getEffectivePrice(item)).toBe(19700);
+    });
+
+    it('sin tiers usa selected_tier_min_qty para resolver el override', () => {
+      const item = {
+        id: '1', name: 'Relleno', price: 20000, image: 'x', quantity: 12,
+        selected_tier_price: 18000, selected_tier_min_qty: 12,
+        selected_attributes: {
+          'mod-fill': { value_id: 'v-frutal', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000, volume_modifiers: overrides },
+        },
+      } as any;
+      expect(getEffectivePrice(item)).toBe(19000);
+    });
+
+    it('sin tier aplicable no matchea ningún override (fallback global)', () => {
+      const item = {
+        id: '1', name: 'Relleno', price: 20000, image: 'x', quantity: 1,
+        selected_attributes: {
+          'mod-fill': { value_id: 'v-frutal', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000, volume_modifiers: overrides },
+        },
+      } as any;
+      expect(getEffectivePrice(item)).toBe(25000);
+    });
+  });
+
   describe('getApplicableTier', () => {
     it('returns null when no price_tiers', () => {
       const item = { id: '1', name: 'A', price: 100, image: 'x', quantity: 5 } as any;
@@ -492,6 +567,39 @@ describe('cart-utils', () => {
       const migrated = migrateCart(items as any);
       expect(migrated[0].composite_key).toBe('1');
     });
+
+    it('normaliza volume_modifiers de los atributos (descarta filas inválidas)', () => {
+      const items = [{
+        id: '1', composite_key: '1', name: 'A', price: 100, image: 'x', quantity: 1,
+        selected_attributes: {
+          'mod-fill': {
+            value_id: 'v-frutal', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000,
+            volume_modifiers: [
+              { value_id: 'v-frutal', min_quantity: 1, price_modifier: 5000 },
+              { value_id: 'v-frutal', min_quantity: 12, price_modifier: 1000 },
+              { value_id: '', min_quantity: 0, price_modifier: 'x' },
+            ],
+          },
+        },
+      }];
+      const migrated = migrateCart(items as any);
+      expect(migrated[0].selected_attributes!['mod-fill'].volume_modifiers).toEqual([
+        { value_id: 'v-frutal', min_quantity: 1, price_modifier: 5000 },
+        { value_id: 'v-frutal', min_quantity: 12, price_modifier: 1000 },
+      ]);
+    });
+
+    it('items viejos sin volume_modifiers quedan sin la clave (comportamiento actual)', () => {
+      const items = [{
+        id: '1', composite_key: '1', name: 'A', price: 100, image: 'x', quantity: 1,
+        selected_attributes: {
+          'mod-fill': { value_id: 'v-frutal', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000 },
+        },
+      }];
+      const migrated = migrateCart(items as any);
+      expect(migrated[0].selected_attributes!['mod-fill'].volume_modifiers).toBeUndefined();
+      expect(getEffectivePrice(migrated[0])).toBe(5100);
+    });
   });
 
   describe('isHashKey', () => {
@@ -661,6 +769,26 @@ describe('cart', () => {
         quantity: 1, price_tiers: newTiers,
       });
       expect(result[0].price_tiers).toEqual(newTiers);
+    });
+
+    it('refreshes selected_attributes on re-add so overrides por volumen viajan (S9)', () => {
+      const attrs = { mod_1: { value_id: 'v1', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000 } };
+      addToCartWithOptions({
+        id: '1', name: 'Remera', price: 100000, image: 'img.webp',
+        quantity: 1, selected_attributes: attrs as any,
+      });
+      const withVolume = {
+        mod_1: {
+          value_id: 'v1', label: 'Frutal', raw_value: 'frutal', price_modifier: 5000,
+          volume_modifiers: [{ value_id: 'v1', min_quantity: 1, price_modifier: 5000 }],
+        },
+      };
+      const result = addToCartWithOptions({
+        id: '1', name: 'Remera', price: 100000, image: 'img.webp',
+        quantity: 1, selected_attributes: withVolume as any,
+      });
+      expect(result).toHaveLength(1);
+      expect(result[0].selected_attributes).toEqual(withVolume);
     });
 
     it('clamps quantity above MAX_QUANTITY to 9999', () => {

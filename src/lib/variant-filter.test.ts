@@ -195,4 +195,29 @@ describe("resolveFinalPrice", () => {
   it("ignores selections whose value no longer exists", () => {
     expect(resolveFinalPrice(130000, MODULES, { "mod-gone": "val-ghost" })).toBe(130000);
   });
+
+  it("con tierQty usa el override por volumen ?? el modifier global", () => {
+    const volumeModules: BakedModule[] = [{
+      ...MODULES[1],
+      values: [{
+        value_id: "val-frutal",
+        label: "Frutal",
+        raw_value: "frutal",
+        hex_color: null,
+        price_modifier: 5000,
+        available: true,
+        volume_modifiers: [
+          { value_id: "val-frutal", min_quantity: 1, price_modifier: 5000 },
+          { value_id: "val-frutal", min_quantity: 12, price_modifier: 1000 },
+        ],
+      }],
+    }];
+    const selected = { "mod-size": "val-frutal" };
+    expect(resolveFinalPrice(18000, volumeModules, selected, 12)).toBe(19000);
+    // Volumen sin override → modifier global actual.
+    expect(resolveFinalPrice(18000, volumeModules, selected, 24)).toBe(23000);
+    // Sin tierQty se conserva el comportamiento actual (global).
+    expect(resolveFinalPrice(18000, volumeModules, selected)).toBe(23000);
+    expect(resolveFinalPrice(18000, volumeModules, selected, 0)).toBe(23000);
+  });
 });

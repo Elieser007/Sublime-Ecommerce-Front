@@ -20,12 +20,17 @@
 
 // ─── TYPES (backend response shape) ────────────────────────
 
+import { selectedModifier, type VolumeModifier } from './attribute-volume-matrix';
+
 export interface BakedModuleValue {
   value_id: string;
   label: string;
   raw_value: string;
   hex_color: string | null;
   price_modifier: number;
+  /** Overrides por volumen (attribute_volume_price). Ausente = comportamiento
+   *  actual (modifier global). */
+  volume_modifiers?: VolumeModifier[];
   available: boolean;
 }
 
@@ -108,11 +113,16 @@ export function resolveAvailable(
 /**
  * Final price = basePrice (already tier-adjusted by the caller) plus the sum
  * of the price_modifier of every selected value. Never below 0.
+ *
+ * `tierQty` (min_quantity del tier aplicable) activa la matriz variedad ×
+ * volumen: `mod(value) = override(value, tier.min_quantity) ?? global(value)`.
+ * Sin `tierQty` se conserva el comportamiento actual (solo modifier global).
  */
 export function resolveFinalPrice(
   basePrice: number,
   modules: BakedModule[],
-  selected: SelectedValues = {}
+  selected: SelectedValues = {},
+  tierQty: number = 0
 ): number {
   const sel = toSelectionMap(selected);
   let total = basePrice;
@@ -120,7 +130,12 @@ export function resolveFinalPrice(
     const mod = modules.find((m) => m.module_id === moduleId);
     const value = mod?.values.find((v) => v.value_id === valueId);
     if (value && typeof value.price_modifier === "number") {
-      total += value.price_modifier;
+      total += selectedModifier(
+        value.value_id,
+        tierQty,
+        value.price_modifier,
+        value.volume_modifiers
+      );
     }
   }
   return Math.max(0, total);
