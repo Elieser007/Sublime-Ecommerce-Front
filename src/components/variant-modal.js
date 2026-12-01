@@ -364,11 +364,13 @@ class VariantModal extends HTMLElement {
 
   _recalculatePrice() {
     let basePrice = this._basePrice;
+    let tierQty = 0;
     if (this._priceTiers?.length > 0) {
       basePrice = getTierPrice(this._priceTiers, this._quantity, this._basePrice);
+      tierQty = getTierForQuantity(this._priceTiers, this._quantity)?.min_quantity ?? 0;
     }
 
-    this._finalPrice = resolveFinalPrice(basePrice, this._modules, this._selectedAttributes);
+    this._finalPrice = resolveFinalPrice(basePrice, this._modules, this._selectedAttributes, tierQty);
 
     const priceEl = this._shadow.querySelector('.modal-price');
     if (priceEl) {
@@ -428,6 +430,7 @@ class VariantModal extends HTMLElement {
           label: val.label,
           raw_value: val.raw_value,
           price_modifier: val.price_modifier,
+          volume_modifiers: val.volume_modifiers,
           type_name: mod.name,
         };
       }

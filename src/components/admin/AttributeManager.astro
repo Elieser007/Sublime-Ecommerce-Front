@@ -23,6 +23,11 @@ const { productId, productName } = Astro.props;
     </div>
     
     <div class="attr-modal-body">
+      <div class="avm-tabs" role="tablist" aria-label="Vista unificada">
+        <button type="button" class="avm-tab" role="tab" id="avm-tab-attr" aria-selected="true" aria-controls="avm-pane-attr">Atributos</button>
+        <button type="button" class="avm-tab" role="tab" id="avm-tab-vol" aria-selected="false" aria-controls="avm-pane-vol">Volumen</button>
+      </div>
+      <div id="avm-pane-attr" role="tabpanel" aria-labelledby="avm-tab-attr">
       <!-- Assigned Modules Section -->
       <div class="attr-section">
         <div class="attr-section-header">
@@ -44,6 +49,30 @@ const { productId, productName } = Astro.props;
         </div>
         <div id="dependencies-list" class="attr-deps-list">
           <p class="attr-empty-state">No hay dependencias configuradas</p>
+        </div>
+      </div>
+      </div><!-- /avm-pane-attr -->
+      <div id="avm-pane-vol" role="tabpanel" aria-labelledby="avm-tab-vol" hidden>
+        <div class="attr-section">
+          <div class="attr-section-header">
+            <h4 class="label-sm">Volumen · precios por cantidad</h4>
+            <span class="badge badge--sm" id="avm-coverage">—</span>
+          </div>
+          <div id="avm-vol-list" class="attr-modules-list"></div>
+          <div class="form-row">
+            <div class="form-group"><label class="label-sm" for="avm-new-qty">Nuevo volumen (u)</label><input type="number" id="avm-new-qty" class="form-input form-input--sm" min="1" placeholder="48" /></div>
+            <div class="form-group"><label class="label-sm" for="avm-new-price">Precio base (₲)</label><input type="number" id="avm-new-price" class="form-input form-input--sm" min="1" placeholder="16000" /></div>
+            <div class="form-group"><label class="label-sm">&nbsp;</label><button type="button" class="btn btn--secondary btn--sm" id="avm-add-vol">+ Volumen</button></div>
+          </div>
+          <p class="attr-empty-state" id="avm-vol-hint">La base se edita en Precios. Valuá cada variedad por volumen: se guarda el override; vacío = modifier global (fallback válido, nunca un hueco).</p>
+        </div>
+        <div class="attr-section">
+          <div class="attr-section-header">
+            <h4 class="label-sm">Cards por variedad (espejo tienda)</h4>
+            <button type="button" class="btn btn--primary btn--sm" id="avm-add-var">+ Agregar variedad</button>
+          </div>
+          <div id="avm-cards" class="avm-grid"></div>
+          <p class="form-error" id="avm-error"></p>
         </div>
       </div>
     </div>
@@ -272,6 +301,24 @@ const { productId, productName } = Astro.props;
     overflow-y: auto;
   }
 
+  .avm-tabs { display: flex; border-bottom: 1px solid rgba(62,72,80,.3); margin: -8px 0 4px; }
+  .avm-tab { flex: 1; background: none; border: none; color: var(--on-surface-variant); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 12px; cursor: pointer; }
+  .avm-tab[aria-selected="true"] { color: var(--primary); background: var(--primary-10); box-shadow: inset 0 -2px 0 var(--primary); }
+  #avm-pane-attr { display: flex; flex-direction: column; gap: 20px; }
+  #avm-pane-vol { display: flex; flex-direction: column; gap: 20px; }
+  #avm-pane-vol[hidden], #avm-pane-attr[hidden] { display: none; }
+  .avm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .avm-card { background: rgba(31,31,31,.3); border: 1px solid rgba(62,72,80,.2); padding: 10px; }
+  .avm-card h5 { margin: 0 0 2px; color: var(--on-surface); font-size: 14px; }
+  .avm-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid rgba(62,72,80,.2); font-size: 13px; }
+  .avm-row .mono { font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant); }
+  .avm-final { font-family: var(--font-mono); color: var(--tertiary); font-weight: 700; }
+  .avm-row-controls { display: flex; align-items: center; gap: 6px; }
+  .avm-mod-input { width: 84px; padding: 4px 6px; font-size: 12px; text-align: right; background-color: var(--surface-50); border: 1px solid rgba(62, 72, 80, 0.3); color: var(--on-surface); }
+  .avm-mod-input:disabled { opacity: 0.5; cursor: not-allowed; }
+  .avm-mod-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(130, 207, 255, 0.2); }
+  .avm-missing { border: 1px dashed rgba(255,180,171,.5); color: var(--error); padding: 8px; font-size: 12px; }
+
   :global(.btn--secondary) {
     background-color: transparent;
     color: var(--on-surface);
@@ -302,6 +349,14 @@ const { productId, productName } = Astro.props;
 <script>
   import { wrapModal } from '../../lib/modalHelper';
   import { getApiUrl } from '../../lib/api-url';
+  import {
+    activeTiers,
+    getCoverage,
+    normalizeVolumeModifiers,
+    unitPriceForTier,
+    validateNewVolume,
+    type VolumeModifier,
+  } from '../../lib/attribute-volume-matrix';
 
   const attrModal = wrapModal('attr-overlay');
   const depModal = wrapModal('dep-overlay');
@@ -330,6 +385,18 @@ const { productId, productName } = Astro.props;
       const div = document.createElement('div');
       div.textContent = str;
       return div.innerHTML;
+    }
+    // IDs van a handlers onclick entre comillas: whitelist estricta.
+    function escId(id: unknown): string {
+      return String(id ?? '').replace(/[^a-zA-Z0-9\-_:]/g, '');
+    }
+    // Colores solo hex válido para style="background:...".
+    function safeHex(hex: unknown): string {
+      const s = String(hex ?? '');
+      return /^#[0-9a-fA-F]{6}$/.test(s) ? s : '';
+    }
+    function escText(v: unknown): string {
+      return escapeHtml(String(v ?? ''));
     }
 
     // ─── TOAST NOTIFICATIONS ────────────────────────────────
@@ -368,6 +435,7 @@ const { productId, productName } = Astro.props;
       const data = await res.json();
       productAttributes = data.attributes || [];
       renderAssignedModules();
+      renderVolumePane();
       populateAddModuleSelect();
       const depBtn = $('show-dependency-btn') as HTMLButtonElement;
       if (depBtn) depBtn.style.display = productAttributes.length >= 2 ? '' : 'none';
@@ -395,46 +463,54 @@ const { productId, productName } = Astro.props;
         return;
       }
 
-      container.innerHTML = productAttributes.map((attr: any) => `
-        <div class="attr-module-card" data-module-id="${attr.module_id}">
+      container.innerHTML = productAttributes.map((attr: any) => {
+      const mid = escId(attr.module_id);
+      const mname = escText(attr.module_name);
+      const count = Array.isArray(attr.values) ? attr.values.length : 0;
+      return `
+        <div class="attr-module-card" data-module-id="${mid}">
           <div class="attr-module-header">
             <span class="attr-module-name ${expandedModule === attr.module_id ? 'expanded' : ''}" 
-                  onclick="toggleModule('${attr.module_id}')">
-              ${escapeHtml(attr.module_name)}
-              <span class="badge badge--sm">${attr.values.length} valores</span>
+                  onclick="toggleModule('${mid}')">
+              ${mname}
+              <span class="badge badge--sm">${count} valores</span>
             </span>
             <div class="attr-module-actions">
-              <button class="btn btn--primary btn--sm" onclick="openValuePicker('${attr.module_id}', '${escapeHtml(attr.module_name)}')">
+              <button class="btn btn--primary btn--sm" onclick="openValuePicker('${mid}')">
                 + Agregar Valor
               </button>
-              <button class="btn btn--danger btn--sm" onclick="unassignModule('${attr.module_id}', '${attr.module_name}')">
+              <button class="btn btn--danger btn--sm" onclick="unassignModule('${mid}')">
                 Quitar
               </button>
             </div>
           </div>
-          <div class="attr-values-list ${expandedModule === attr.module_id ? 'visible' : ''}" id="values-${attr.module_id}">
-            ${attr.values.length === 0 
+          <div class="attr-values-list ${expandedModule === attr.module_id ? 'visible' : ''}" id="values-${mid}">
+            ${count === 0 
               ? '<p class="attr-empty-state">No hay valores asignados</p>'
-              : attr.values.map((v: any) => `
+              : attr.values.map((v: any) => {
+                const vid = escId(v.id);
+                const hex = safeHex(v.hex_color);
+                const mod = Number(v.price_modifier) || 0;
+                return `
                 <div class="attr-value-row">
                   <span class="attr-value-label">
-                    ${v.hex_color ? `<span class="attr-value-color" style="background:${v.hex_color}"></span>` : ''}
-                    ${v.label}
+                    ${hex ? `<span class="attr-value-color" style="background:${hex}"></span>` : ''}
+                    ${escText(v.label)}
                   </span>
                   <div class="attr-value-price">
                     <input type="number" class="form-input form-input--sm"
-                           value="${v.price_modifier}" 
-                           onchange="updatePriceModifier('${attr.module_id}', '${v.id}', this.value)"
+                           value="${mod}" 
+                           onchange="updatePriceModifier('${mid}', '${vid}', this.value)"
                            placeholder="Mod. precio" />
-                    <span class="price-modifier">${v.price_modifier > 0 ? '+' : ''}${v.price_modifier}</span>
+                    <span class="price-modifier">${mod > 0 ? '+' : ''}${mod}</span>
                   </div>
-                  <button class="btn btn--danger btn--sm" onclick="removeValue('${attr.module_id}', '${v.id}')">✕</button>
+                  <button class="btn btn--danger btn--sm" onclick="removeValue('${mid}', '${vid}')">✕</button>
                 </div>
-              `).join('')
+              `;}).join('')
             }
           </div>
         </div>
-      `).join('');
+      `;}).join('');
     }
 
     function renderDependencies() {
@@ -453,7 +529,7 @@ const { productId, productName } = Astro.props;
             <span class="dep-arrow">→</span>
             <strong>${escapeHtml(dep.child_module_name || 'Módulo')}</strong>: ${escapeHtml(dep.child_value_label || 'Todos')}
           </span>
-          <button class="btn btn--danger btn--sm" onclick="deleteDependency('${dep.id}')">✕</button>
+          <button class="btn btn--danger btn--sm" onclick="deleteDependency('${escId(dep.id)}')">✕</button>
         </div>
       `).join('');
     }
@@ -466,7 +542,7 @@ const { productId, productName } = Astro.props;
       const available = allModules.filter((m) => !assignedIds.has(m.id));
 
       select.innerHTML = '<option value="">+ Agregar Módulo</option>' + 
-        available.map((m) => `<option value="${m.id}">${m.name}</option>`).join('');
+        available.map((m) => `<option value="${escId(m.id)}">${escText(m.name)}</option>`).join('');
     }
 
     // ─── MODULE OPERATIONS ──────────────────────────────────
@@ -475,8 +551,10 @@ const { productId, productName } = Astro.props;
       renderAssignedModules();
     };
 
-    (window as any).unassignModule = async (moduleId: string, moduleName: string) => {
-      if (!confirm(`¿Quitar módulo "${moduleName}" del producto?`)) return;
+    (window as any).unassignModule = async (moduleId: string) => {
+      const modName = allModules.find((m: any) => m.id === moduleId)?.name
+        || productAttributes.find((a: any) => a.module_id === moduleId)?.module_name || moduleId;
+      if (!confirm(`¿Quitar módulo "${modName}" del producto?`)) return;
 
       const res = await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${moduleId}`, {
         method: 'DELETE',
@@ -484,7 +562,7 @@ const { productId, productName } = Astro.props;
       });
 
       if (res.ok) {
-        showToast(`Módulo "${moduleName}" removido`);
+        showToast(`Módulo "${modName}" removido`);
         await loadProductAttributes();
       } else {
         showToast('Error al quitar módulo', 'error');
@@ -523,9 +601,11 @@ const { productId, productName } = Astro.props;
       return data.data || [];
     }
 
-    (window as any).openValuePicker = async (moduleId: string, moduleName: string) => {
+    (window as any).openValuePicker = async (moduleId: string) => {
       currentPickerModuleId = moduleId;
-      $('value-picker-title')!.textContent = `Valores de ${moduleName}`;
+      const modName = allModules.find((m: any) => m.id === moduleId)?.name
+        || productAttributes.find((a: any) => a.module_id === moduleId)?.module_name || '';
+      $('value-picker-title')!.textContent = `Valores de ${modName}`;
       $('value-picker-list')!.innerHTML = '<p class="attr-empty-state">Cargando valores...</p>';
       valuePickerModal.open();
 
@@ -545,17 +625,19 @@ const { productId, productName } = Astro.props;
         return;
       }
 
-      $('value-picker-list')!.innerHTML = unassignedValues.map((v: any) => `
+      $('value-picker-list')!.innerHTML = unassignedValues.map((v: any) => {
+        const hex = safeHex(v.hex_color);
+        return `
         <div class="attr-picker-item">
           <span class="attr-picker-item-info">
-            ${v.hex_color ? `<span class="attr-value-color" style="background:${v.hex_color}"></span>` : ''}
-            ${escapeHtml(v.label)}
+            ${hex ? `<span class="attr-value-color" style="background:${hex}"></span>` : ''}
+            ${escText(v.label)}
           </span>
-          <button class="btn btn--primary btn--sm" onclick="assignValueFromPicker('${moduleId}', '${v.id}')">
+          <button class="btn btn--primary btn--sm" onclick="assignValueFromPicker('${escId(moduleId)}', '${escId(v.id)}')">
             Agregar
           </button>
         </div>
-      `).join('');
+      `;}).join('');
     };
 
     (window as any).assignValueFromPicker = async (moduleId: string, valueId: string) => {
@@ -569,9 +651,14 @@ const { productId, productName } = Astro.props;
       if (res.ok) {
         showToast('Valor agregado');
         await loadProductAttributes();
+        // S4: al agregar un atributo se pide su precio en cada volumen; con
+        // volúmenes cargados la tab Volumen ya muestra un input por celda.
+        if (priceTiers.length > 0) {
+          selectAvmTab('vol');
+        }
         if (currentPickerModuleId) {
           const attr = productAttributes.find((a: any) => a.module_id === currentPickerModuleId);
-          (window as any).openValuePicker(currentPickerModuleId, attr?.module_name || '');
+          (window as any).openValuePicker(currentPickerModuleId);
         }
       } else {
         const err = await res.json();
@@ -640,7 +727,7 @@ const { productId, productName } = Astro.props;
         productAttributes.some((a: any) => a.module_id === m.id)
       );
       select.innerHTML = '<option value="">Seleccionar...</option>' +
-        assignedModules.map((m) => `<option value="${m.id}">${m.name}</option>`).join('');
+        assignedModules.map((m) => `<option value="${escId(m.id)}">${escText(m.name)}</option>`).join('');
     }
 
     function populateChildModuleSelect() {
@@ -650,7 +737,7 @@ const { productId, productName } = Astro.props;
         productAttributes.some((a: any) => a.module_id === m.id)
       );
       select.innerHTML = '<option value="">Seleccionar...</option>' +
-        assignedModules.map((m) => `<option value="${m.id}">${m.name}</option>`).join('');
+        assignedModules.map((m) => `<option value="${escId(m.id)}">${escText(m.name)}</option>`).join('');
     }
 
     async function loadModuleValuesForDep(moduleId: string): Promise<any[]> {
@@ -673,7 +760,7 @@ const { productId, productName } = Astro.props;
       const values = await loadModuleValuesForDep(moduleId);
       valueSelect.disabled = false;
       valueSelect.innerHTML = '<option value="">Seleccionar...</option>' + 
-        values.map((v: any) => `<option value="${v.id}">${v.label}</option>`).join('');
+        values.map((v: any) => `<option value="${escId(v.id)}">${escText(v.label)}</option>`).join('');
     });
 
     $('child-module-select')?.addEventListener('change', async (e) => {
@@ -693,8 +780,8 @@ const { productId, productName } = Astro.props;
 
       checklist!.innerHTML = values.map((v: any) => `
         <label class="attr-checklist-item">
-          <input type="checkbox" name="childValues" value="${v.id}" />
-          ${v.label}
+          <input type="checkbox" name="childValues" value="${escId(v.id)}" />
+          ${escText(v.label)}
         </label>
       `).join('');
     });
@@ -758,10 +845,252 @@ const { productId, productName } = Astro.props;
       }
     };
 
+    // ─── AVM: vista unificada atributo × volumen (artboard 02) ──
+    let priceTiers: any[] = [];
+    // Overrides por volumen (attribute_volume_price). Vacío = fallback global.
+    let volumeModifiers: VolumeModifier[] = [];
+    // Backend sin los endpoints de T1 (404): se degrada al modifier global
+    // actual y los inputs de override quedan deshabilitados.
+    let volumeApiAvailable = true;
+
+    function fmtGs(n: number): string {
+      return `₲${(Number(n) || 0).toLocaleString('es-PY')}`;
+    }
+
+    function allValuesFlat(): any[] {
+      const out: any[] = [];
+      (productAttributes || []).forEach((a: any) => (a.values || []).forEach((v: any) => out.push({ ...v, module_id: a.module_id, module_name: a.module_name })));
+      return out;
+    }
+    /** Overrides de una variedad, en la forma que consume el lib. */
+    function modifiersFor(valueId: string): VolumeModifier[] {
+      return volumeModifiers.filter((m) => m.value_id === valueId);
+    }
+    function coverageValues(): any[] {
+      return allValuesFlat().map((v: any) => ({
+        id: String(v.id),
+        label: String(v.label ?? ''),
+        price_modifier: Number(v.price_modifier) || 0,
+        volume_modifiers: modifiersFor(String(v.id)),
+      }));
+    }
+    function paintCoverage() {
+      const badge = $('avm-coverage');
+      if (!badge) return;
+      const cov = getCoverage(activeTiers(priceTiers), coverageValues());
+      if (!cov.hasTiers || !cov.hasValues) {
+        badge.textContent = `0/${cov.total} · faltan ${cov.hasTiers ? 'variedades' : 'volúmenes'}`;
+        return;
+      }
+      // Cada celda computa (override del volumen ?? global): nunca hay hueco.
+      badge.textContent = `${cov.ok}/${cov.total} sin huecos`;
+      badge.title = cov.missing > 0
+        ? `${cov.missing} celdas sin precio`
+        : 'Override vacío = modifier global (fallback válido)';
+    }
+    function renderVolumePane() {
+      const volBox = $('avm-vol-list');
+      const cards = $('avm-cards');
+      const err = $('avm-error');
+      if (err) err.textContent = '';
+      paintVolumeHint();
+      const tiers = activeTiers(priceTiers);
+      if (volBox) {
+        volBox.innerHTML = tiers.length === 0
+          ? '<p class="attr-empty-state">Sin volúmenes: creá el primero abajo.</p>'
+          : tiers.map((t: any) => `<div class="attr-value-row"><span class="attr-value-label"><b>${t.min_quantity}u</b>&nbsp;· base ${fmtGs(t.price)}</span><span class="price-modifier">id ${escapeHtml(String(t.id)).slice(0, 8)}</span></div>`).join('');
+      }
+      if (cards) {
+        const vals = allValuesFlat();
+        if (vals.length === 0) {
+          cards.innerHTML = '<p class="attr-empty-state">Asigná un módulo y agregá una variedad en la tab Atributos.</p>';
+        } else if (tiers.length === 0) {
+          cards.innerHTML = '<p class="avm-missing">Falta al menos 1 volumen para mostrar precios.</p>';
+        } else {
+          cards.innerHTML = vals.map((v: any) => {
+            const vid = String(v.id);
+            const globalMod = Number(v.price_modifier) || 0;
+            const overrides = modifiersFor(vid);
+            return `<div class="avm-card"><h5>${escapeHtml(String(v.label ?? ''))}</h5><p class="mono">${escapeHtml(String(v.module_name || ''))} · global ${globalMod > 0 ? '+' : ''}${globalMod}</p>${tiers.map((t: any) => {
+              const override = overrides.find((m) => m.min_quantity === Number(t.min_quantity));
+              const final = unitPriceForTier(Number(t.price), Number(t.min_quantity), [
+                { value_id: vid, price_modifier: globalMod, volume_modifiers: overrides },
+              ]);
+              const inputId = `avm-mod-${escId(vid)}-${Number(t.min_quantity)}`;
+              const disabled = volumeApiAvailable ? '' : ' disabled';
+              const inputValue = override ? String(override.price_modifier) : '';
+              return `<div class="avm-row"><span class="mono">${Number(t.min_quantity)}u · base ${fmtGs(t.price)}</span><span class="avm-row-controls"><input type="number" id="${inputId}" class="form-input form-input--sm avm-mod-input" value="${inputValue}" placeholder="global ${globalMod}" aria-label="Override ${escapeHtml(String(v.label ?? ''))} en ${Number(t.min_quantity)}u"${disabled} onchange="avmSaveModifier('${escId(vid)}', ${Number(t.min_quantity)}, this.value)" />${override ? `<button type="button" class="btn btn--danger btn--sm" title="Quitar override (vuelve al global)" onclick="avmClearModifier('${escId(vid)}', ${Number(t.min_quantity)})">✕</button>` : ''}<span class="avm-final">${fmtGs(final)}</span></span></div>`;
+            }).join('')}</div>`;
+          }).join('');
+        }
+      }
+      paintCoverage();
+    }
+
+    /** GET overrides; 404 = backend sin T1 → degradar al global actual. */
+    function paintVolumeHint() {
+      const hint = $('avm-vol-hint');
+      if (!hint) return;
+      hint.textContent = volumeApiAvailable
+        ? 'La base se edita en Precios. Cada celda guarda un override por volumen; vacío = modifier global (fallback válido, nunca un hueco).'
+        : 'El backend todavía no expone overrides por volumen (404): se usa el modifier global actual. Las celdas quedan bloqueadas en modo lectura.';
+    }
+    async function loadVolumeModifiers() {
+      try {
+        const res = await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, { credentials: 'include' });
+        if (res.status === 404) {
+          volumeModifiers = [];
+          volumeApiAvailable = false;
+          renderVolumePane();
+          return;
+        }
+        if (!res.ok) {
+          volumeModifiers = [];
+          volumeApiAvailable = false;
+          renderVolumePane();
+          return;
+        }
+        const data = await res.json().catch(() => []);
+        const rows = Array.isArray(data) ? data : (data?.volume_modifiers ?? data?.data ?? []);
+        volumeModifiers = normalizeVolumeModifiers(rows);
+        volumeApiAvailable = true;
+      } catch {
+        volumeModifiers = [];
+        volumeApiAvailable = false;
+      }
+      renderVolumePane();
+    }
+
+    function upsertLocalModifier(row: VolumeModifier) {
+      volumeModifiers = volumeModifiers.filter(
+        (m) => !(m.value_id === row.value_id && m.min_quantity === row.min_quantity)
+      );
+      volumeModifiers.push(row);
+    }
+
+    function removeLocalModifier(valueId: string, minQuantity: number) {
+      volumeModifiers = volumeModifiers.filter(
+        (m) => !(m.value_id === valueId && m.min_quantity === minQuantity)
+      );
+    }
+
+    // PUT upsert del override por (variedad, volumen). Vacío = DELETE = fallback global.
+    (window as any).avmSaveModifier = async (valueId: string, minQuantity: number, raw: string) => {
+      const err = $('avm-error');
+      if (err) err.textContent = '';
+      const trimmed = String(raw ?? '').trim();
+      if (trimmed === '') {
+        await (window as any).avmClearModifier(valueId, minQuantity);
+        return;
+      }
+      const priceModifier = Number(trimmed);
+      if (!Number.isFinite(priceModifier) || !Number.isInteger(priceModifier)) {
+        if (err) err.textContent = 'Override inválido: entero en ₲ (podés dejarlo vacío para usar el global).';
+        renderVolumePane();
+        return;
+      }
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ value_id: valueId, min_quantity: minQuantity, price_modifier: priceModifier }),
+      });
+      if (res.ok) {
+        upsertLocalModifier({ value_id: valueId, min_quantity: minQuantity, price_modifier: priceModifier });
+        showToast('Override guardado');
+      } else {
+        const e = await res.json().catch(() => ({}));
+        if (err) err.textContent = e.error || 'No se pudo guardar el override';
+      }
+      renderVolumePane();
+    };
+
+    (window as any).avmClearModifier = async (valueId: string, minQuantity: number) => {
+      const err = $('avm-error');
+      if (err) err.textContent = '';
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ value_id: valueId, min_quantity: minQuantity }),
+      });
+      if (res.ok) {
+        removeLocalModifier(valueId, minQuantity);
+        showToast('Override quitado (usa el global)');
+      } else {
+        const e = await res.json().catch(() => ({}));
+        if (err) err.textContent = e.error || 'No se pudo quitar el override';
+      }
+      renderVolumePane();
+    };
+
+    async function loadPriceTiers() {
+      try {
+        const res = await fetch(`${API_URL}/api/products/${productId}/prices`, { credentials: 'include' });
+        if (!res.ok) { priceTiers = []; renderVolumePane(); return; }
+        const data = await res.json();
+        priceTiers = data.prices || data.data || [];
+      } catch { priceTiers = []; }
+      renderVolumePane();
+    }
+    function selectAvmTab(which: 'attr' | 'vol') {
+      const ta = $('avm-tab-attr') as HTMLButtonElement;
+      const tv = $('avm-tab-vol') as HTMLButtonElement;
+      const pa = $('avm-pane-attr');
+      const pv = $('avm-pane-vol');
+      const isAttr = which === 'attr';
+      ta?.setAttribute('aria-selected', String(isAttr));
+      tv?.setAttribute('aria-selected', String(!isAttr));
+      ta?.setAttribute('tabindex', isAttr ? '0' : '-1');
+      tv?.setAttribute('tabindex', isAttr ? '-1' : '0');
+      if (pa) pa.hidden = !isAttr;
+      if (pv) pv.hidden = isAttr;
+      if (!isAttr) renderVolumePane();
+    }
+    function focusAvmTab(which: 'attr' | 'vol') {
+      selectAvmTab(which);
+      ((which === 'attr' ? $('avm-tab-attr') : $('avm-tab-vol')) as HTMLButtonElement)?.focus();
+    }
+    // APG tabs: flechas mueven el foco y activan, Home/End a los extremos.
+    ['avm-tab-attr', 'avm-tab-vol'].forEach((id, i, ids) => {
+      $(id)?.setAttribute('tabindex', i === 0 ? '0' : '-1');
+      $(id)?.addEventListener('keydown', (e) => {
+        const k = (e as KeyboardEvent).key;
+        if (k === 'ArrowRight' || k === 'ArrowLeft') {
+          e.preventDefault();
+          focusAvmTab(ids[(i + (k === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length] === 'avm-tab-attr' ? 'attr' : 'vol');
+        } else if (k === 'Home') { e.preventDefault(); focusAvmTab('attr'); }
+        else if (k === 'End') { e.preventDefault(); focusAvmTab('vol'); }
+      });
+    });
+    $('avm-tab-attr')?.addEventListener('click', () => selectAvmTab('attr'));
+    $('avm-tab-vol')?.addEventListener('click', () => selectAvmTab('vol'));
+    $('avm-add-vol')?.addEventListener('click', async () => {
+      const q = parseInt(($('avm-new-qty') as HTMLInputElement)?.value, 10);
+      const p = parseInt(($('avm-new-price') as HTMLInputElement)?.value, 10);
+      const err = $('avm-error');
+      const volErr = validateNewVolume(q, p);
+      if (volErr) {
+        if (err) err.textContent = `${volErr} (ej 48 y 16000).`;
+        return;
+      }
+      const res = await fetch(`${API_URL}/api/products/${productId}/prices`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ minQuantity: q, price: p }),
+      });
+      if (res.ok) { ($('avm-new-qty') as HTMLInputElement).value = ''; ($('avm-new-price') as HTMLInputElement).value = ''; showToast('Volumen creado'); await loadPriceTiers(); }
+      else { const e = await res.json().catch(() => ({})); if (err) err.textContent = e.error || 'Error al crear volumen (¿duplicado?)'; }
+    });
+    $('avm-add-var')?.addEventListener('click', () => {
+      selectAvmTab('attr');
+      showToast('Elegí un módulo y + Agregar Valor');
+    });
+
     // ─── MODAL CONTROLS ─────────────────────────────────────
     function openModal() {
       attrModal.open();
-      loadProductAttributes();
+      selectAvmTab('attr');
+      loadProductAttributes().then(() => Promise.all([loadPriceTiers(), loadVolumeModifiers()]));
       loadDependencies();
     }
 
@@ -787,7 +1116,6 @@ const { productId, productName } = Astro.props;
     if (productId) {
       loadModules().then(() => openModal());
     }
-
     // Listen for custom event from products.astro. Window-level listener:
     // replace the previous one instead of stacking per page-load (the handler
     // resolves the CURRENT page's DOM at call time).

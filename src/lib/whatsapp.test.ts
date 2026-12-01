@@ -291,3 +291,37 @@ describe("calculateCartTotals", () => {
     expect(totals.itemCount).toBe(3);
   });
 });
+
+describe("calculateCartTotals (matriz variedad × volumen)", () => {
+  const tiers = [
+    { id: "t1", branch_id: "b1", branch_name: "B", min_quantity: 1, price: 20000 },
+    { id: "t2", branch_id: "b1", branch_name: "B", min_quantity: 12, price: 18000 },
+  ];
+  const overrides = [
+    { value_id: "v-frutal", min_quantity: 1, price_modifier: 5000 },
+    { value_id: "v-frutal", min_quantity: 12, price_modifier: 1000 },
+  ];
+
+  it("recalcula con el override del volumen aplicable, no con el precio congelado", () => {
+    const item = {
+      id: "1", name: "Relleno", price: 20000, image: "", quantity: 12, price_tiers: tiers,
+      selected_tier_price: 18000, selected_tier_min_qty: 1,
+      selected_attributes: {
+        "mod-fill": { value_id: "v-frutal", label: "Frutal", raw_value: "frutal", price_modifier: 5000, volume_modifiers: overrides },
+      },
+    } as any;
+    expect(calculateCartTotals([item]).subtotal).toBe(19000 * 12);
+  });
+
+  it("el mensaje de WhatsApp muestra el unitario matrix-aware", () => {
+    const item = {
+      id: "1", name: "Relleno", price: 20000, image: "", quantity: 12, price_tiers: tiers,
+      selected_attributes: {
+        "mod-fill": { value_id: "v-frutal", label: "Frutal", raw_value: "frutal", price_modifier: 5000, volume_modifiers: overrides },
+      },
+    } as any;
+    const message = buildCartMessage([item]);
+    expect(message).toContain("19.000");
+    expect(message).toContain("228.000");
+  });
+});

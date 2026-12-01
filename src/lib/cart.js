@@ -124,6 +124,12 @@ export function addToCartWithOptions(product) {
     if (product.price_tiers) {
       existing.price_tiers = product.price_tiers;
     }
+    // Matriz variedad × volumen (S9): refrescar los atributos para que los
+    // overrides recién cargados viajen con el item (items viejos, sin
+    // volume_modifiers, conservan el modifier global).
+    if (product.selected_attributes) {
+      existing.selected_attributes = product.selected_attributes;
+    }
   } else {
     cart.push({
       id: product.id,

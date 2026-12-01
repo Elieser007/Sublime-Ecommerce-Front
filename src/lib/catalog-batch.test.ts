@@ -335,4 +335,45 @@ describe("resolveProductGraph", () => {
     expect(graph.bakeFailed).toBe(false);
     expect(graph.modules).toHaveLength(1);
   });
+
+  it("bakes volume_modifiers de cada valor (override por volumen)", () => {
+    const graph = resolveProductGraph({
+      base_price: 20000,
+      has_attribute_modules: 1,
+      available_modules: [{
+        module_id: "m1",
+        values: [
+          {
+            value_id: "v-frutal", label: "Frutal", raw_value: "frutal", price_modifier: 5000,
+            volume_modifiers: [
+              { value_id: "v-frutal", min_quantity: 1, price_modifier: 5000 },
+              { value_id: "v-frutal", min_quantity: 12, price_modifier: 1000 },
+              { value_id: "v-frutal", min_quantity: 0, price_modifier: 999 },
+            ],
+          },
+          { value_id: "v-normal", label: "Normal", raw_value: "normal", price_modifier: 0 },
+        ],
+      }],
+      dependencies: [],
+    });
+    const values = graph.modules[0].values as any[];
+    expect(values[0].volume_modifiers).toEqual([
+      { value_id: "v-frutal", min_quantity: 1, price_modifier: 5000 },
+      { value_id: "v-frutal", min_quantity: 12, price_modifier: 1000 },
+    ]);
+    // Item viejo (sin overrides) sigue teniendo un array válido (vacío = fallback global).
+    expect(values[1].volume_modifiers).toEqual([]);
+  });
+
+  it("tolera volume_modifiers corruptos sin romper el bake", () => {
+    const graph = resolveProductGraph({
+      base_price: 20000,
+      available_modules: [{
+        module_id: "m1",
+        values: [{ value_id: "v1", label: "V", raw_value: "v", volume_modifiers: "nope" }],
+      }],
+      dependencies: [],
+    });
+    expect((graph.modules[0].values as any[])[0].volume_modifiers).toEqual([]);
+  });
 });

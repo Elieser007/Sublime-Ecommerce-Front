@@ -16,6 +16,7 @@ import { getApiUrl } from '../../lib/api-url';
 import { getRelatedProducts } from '../../lib/product-related';
 import { getCatalogBuildData, EMPTY_VARIANTS_DATA, type BakedVariantData } from '../../lib/catalog-build';
 import { resolveVariantUiState } from '../../lib/variant-fallback';
+import { unitPriceForTier } from '../../lib/attribute-volume-matrix';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import PriceTierList from '../../components/PriceTierList.astro';
 import ProductGallery from '../../components/ProductGallery.astro';
@@ -92,6 +93,23 @@ const breadcrumbs = [
 ].filter(Boolean).join(' / ') || 'Producto';
 const tiers = product.price_tiers || [];
 const basePriceFormatted = formatPrice(product.base_price);
+
+// S2: precio final de CADA variedad por volumen (matriz variedad × volumen,
+// regla unit = max(0, tier.price + Σ mod), override del tier ?? global).
+// Se calcula en build time: la tabla se sirve ya resuelta, sin JS.
+const varietyPriceMatrix = tiers.length > 0
+  ? (variantsData.modules || []).map((mod: any) => ({
+      name: mod.name,
+      rows: (mod.values || []).map((value: any) => ({
+        value_id: value.value_id,
+        label: value.label,
+        cells: tiers.map((tier: any) => ({
+          min_quantity: tier.min_quantity,
+          unit: unitPriceForTier(Number(tier.price), Number(tier.min_quantity), [value]),
+        })),
+      })),
+    })).filter((mod: any) => mod.rows.length > 0)
+  : [];
 ---
 
 <BaseLayout title={`${product.name} — Sublime`}>
@@ -127,6 +145,38 @@ const basePriceFormatted = formatPrice(product.base_price);
             <PriceTierList priceTiers={tiers} selectedQty={1} basePrice={product.base_price} />
           )}
         </div>
+
+        <!-- Precio final por variedad y volumen (S2): estático, build time. -->
+        {varietyPriceMatrix.length > 0 && (
+          <section id="variety-price-section" class="variety-prices" aria-label="Precio por variedad y volumen">
+            <h2 class="variety-prices__title label-sm">Precio por variedad</h2>
+            {varietyPriceMatrix.map((mod: any) => (
+              <div class="variety-prices__module">
+                <h3 class="variety-prices__module-name body-sm">{mod.name}</h3>
+                <table class="variety-prices__table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Variedad</th>
+                      {tiers.map((tier: any) => (
+                        <th scope="col">{tier.min_quantity}+ u</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mod.rows.map((row: any) => (
+                      <tr>
+                        <th scope="row">{row.label}</th>
+                        {row.cells.map((cell: any) => (
+                          <td>Gs. {formatPrice(cell.unit)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </section>
+        )}
 
         <!-- Variant Selector (attribute modules — loaded client-side) -->
         <div id="variant-section">
@@ -326,7 +376,7 @@ const basePriceFormatted = formatPrice(product.base_price);
   }
 
   function buildSelectedAttributes() {
-    const selectedAttributes: Record<string, { value_id: string; label: string; raw_value: string; price_modifier: number; type_name?: string }> = {};
+    const selectedAttributes: Record<string, { value_id: string; label: string; raw_value: string; price_modifier: number; volume_modifiers?: any[]; type_name?: string }> = {};
 
     for (const [moduleId, valueId] of selectedAttributesMap) {
       const mod = currentVariantModules.find((m: any) => m.module_id === moduleId);
@@ -338,6 +388,9 @@ const basePriceFormatted = formatPrice(product.base_price);
           label: val.label,
           raw_value: val.raw_value,
           price_modifier: val.price_modifier,
+          // Overrides por volumen: el carrito/WhatsApp recalculan la matriz
+          // en vez de confiar en un precio congelado (S9).
+          ...(Array.isArray(val.volume_modifiers) ? { volume_modifiers: val.volume_modifiers } : {}),
           type_name: mod.name,
         };
       }
@@ -351,7 +404,14 @@ const basePriceFormatted = formatPrice(product.base_price);
     const tierPrice = currentTiers.length > 0 ? getTierPrice(currentTiers, selectedQty, basePrice) : basePrice;
     const applicableTier = currentTiers.length > 0 ? getTierForQuantity(currentTiers, selectedQty) : null;
 
-    const displayPrice = resolveFinalPrice(tierPrice, currentVariantModules, selectedAttributesMap);
+    // unit = max(0, tier.price + Σ mod): override del volumen aplicable ?? global.
+    // Sin tier aplicable se pasa 0, que nunca matchea un override (manda el global).
+    const displayPrice = resolveFinalPrice(
+      tierPrice,
+      currentVariantModules,
+      selectedAttributesMap,
+      applicableTier ? applicableTier.min_quantity : 0
+    );
 
     $price.textContent = `Gs. ${formatPrice(displayPrice)}`;
 
@@ -620,6 +680,45 @@ const basePriceFormatted = formatPrice(product.base_price);
   .detail-description {
     color: var(--on-surface-variant);
     line-height: 1.6;
+  }
+
+  /* Precio por variedad × volumen (S2) */
+  .variety-prices {
+    margin: var(--space-lg) 0;
+  }
+  .variety-prices__title {
+    color: var(--on-surface-variant);
+    margin: 0 0 var(--space-sm);
+  }
+  .variety-prices__module + .variety-prices__module {
+    margin-top: var(--space-md);
+  }
+  .variety-prices__module-name {
+    color: var(--on-surface);
+    margin: 0 0 var(--space-xs);
+  }
+  .variety-prices__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .variety-prices__table th,
+  .variety-prices__table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--outline-variant);
+    text-align: right;
+    color: var(--on-surface-variant);
+    white-space: nowrap;
+  }
+  .variety-prices__table th:first-child,
+  .variety-prices__table tbody th {
+    text-align: left;
+    color: var(--on-surface);
+  }
+  .variety-prices__table thead th {
+    color: var(--on-surface-variant);
+    font-weight: 400;
   }
 
   /* Quantity stepper */

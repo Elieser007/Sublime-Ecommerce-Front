@@ -20,6 +20,7 @@
  */
 
 import type { BakedModule, VariantDependency } from "./variant-filter";
+import { normalizeVolumeModifiers } from "./attribute-volume-matrix";
 
 export interface ProductImage {
   id: string;
@@ -93,6 +94,21 @@ function parseArray<T>(value: unknown): T[] | null {
 }
 
 /**
+ * Normaliza los valores del grafo horneado: cada valor gana
+ * `volume_modifiers` (array válido, vacío cuando la fila falta o es corrupta).
+ * Así el PDP y el carrito resuelven la matriz sin confiar en la forma del wire.
+ */
+function normalizeModules(modules: BakedModule[]): BakedModule[] {
+  return modules.map((mod) => ({
+    ...mod,
+    values: (mod.values || []).map((value) => ({
+      ...value,
+      volume_modifiers: normalizeVolumeModifiers((value as any).volume_modifiers, String((value as any).value_id ?? '')),
+    })),
+  }));
+}
+
+/**
  * Resolve the attribute-variant graph for one raw catalog product.
  *
  * bakeFailed rule (exact):
@@ -123,7 +139,7 @@ export function resolveProductGraph(product: unknown): ResolvedGraph {
     corrupt || (hasAttributeModules && (parsedModules ?? []).length === 0);
 
   return {
-    modules: corrupt ? [] : parsedModules,
+    modules: corrupt ? [] : normalizeModules(parsedModules),
     dependencies: corrupt ? [] : parsedDependencies,
     basePrice: Number.isFinite(basePrice) ? basePrice : 0,
     bakeFailed,
