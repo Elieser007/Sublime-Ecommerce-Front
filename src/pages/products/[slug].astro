@@ -211,6 +211,7 @@ const basePriceFormatted = formatPrice(product.base_price);
   import { resolveAvailable, resolveFinalPrice } from '../../lib/variant-filter';
   import { resolveVariantUiState } from '../../lib/variant-fallback';
   import { addToCartWithOptions, updateCartBadge } from '../../lib/cart.js';
+  import { track } from '../../lib/analytics.ts';
 
   /**
    * Read a build-time payload embedded as inert JSON in the page.
@@ -426,6 +427,7 @@ const basePriceFormatted = formatPrice(product.base_price);
 
       addToCartWithOptions({
         id: currentProduct.id,
+        slug: currentProduct.slug,
         name: currentProduct.name,
         price: currentProduct.base_price,
         image: getProductImageUrl(
@@ -450,6 +452,15 @@ const basePriceFormatted = formatPrice(product.base_price);
     });
 
     if (currentProduct) {
+      // S14: one product_view per rendered product page. `category_slug` is
+      // optional in the public payload, so it travels as '' when absent (S8
+      // keeps the key and the dashboard reads it as "uncategorized").
+      track('product_view', {
+        productSlug: currentProduct.slug,
+        categorySlug: currentProduct.category_slug || '',
+        value: currentProduct.base_price,
+      });
+
       recomputeVariants();
       if (currentVariantModules.length > 0) {
         renderVariantSelector();

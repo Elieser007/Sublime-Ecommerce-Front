@@ -255,6 +255,7 @@ class ProductCard extends HTMLElement {
       if (!modal) {
         modal = document.createElement('variant-modal');
         modal.setAttribute('product-id', product.id);
+        modal.setAttribute('product-slug', product.slug || '');
         modal.setAttribute('product-name', product.name);
         modal.setAttribute('product-price', String(product.price));
         modal.setAttribute('product-image', product.image || '/placeholder.webp');

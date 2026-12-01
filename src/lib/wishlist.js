@@ -1,3 +1,5 @@
+import { track } from './analytics';
+
 const WISHLIST_KEY = 'wishlist';
 
 export function getWishlist() {
@@ -16,7 +18,8 @@ function saveWishlist(list) {
 
 export function addToWishlist(product) {
   const list = getWishlist();
-  if (!list.some((item) => item.id === product.id)) {
+  const alreadySaved = list.some((item) => item.id === product.id);
+  if (!alreadySaved) {
     list.push({
       id: product.id,
       slug: product.slug,
@@ -26,6 +29,11 @@ export function addToWishlist(product) {
     });
   }
   saveWishlist(list);
+  // S14: report only real additions (the focus of the funnel step). Inert
+  // until the layout calls initAnalytics(), so unit tests are unaffected.
+  if (!alreadySaved) {
+    track('wishlist_add', { productSlug: product.slug, value: product.price });
+  }
   return list;
 }
 

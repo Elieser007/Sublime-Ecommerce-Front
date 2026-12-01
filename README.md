@@ -32,6 +32,15 @@ PUBLIC_API_URL=http://localhost:8787
 For local development the fallback is already `http://localhost:8787`, so the
 `.env` file is optional when the backend runs locally.
 
+Traffic statistics do not use a frontend variable. Cloudflare Web Analytics
+injects its cookieless beacon automatically into pages served by a Pages
+project that has Web Analytics enabled, so there is nothing to emit from this
+codebase and no build variable to set. The site tag is only needed on the
+backend, as the `RUM_SITE_TAG` Worker secret, because that is what the Worker
+uses to query the aggregate. Enabling Web Analytics for the Pages project is a
+dashboards step, not a build step. Do not add a second beacon manually: doing
+so would double-count every page view.
+
 ## Commands
 
 | Command           | Action                                                        |
