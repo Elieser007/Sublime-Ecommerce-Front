@@ -1,0 +1,425 @@
+---
+/**
+ * Admin Matriz — /admin/matriz (S3-S7)
+ *
+ * Página dedicada de la UI unificada atributo × volumen (artboard 02):
+ * - Selector de producto arriba.
+ * - Lateral con tabs Atributos | Volumen (módulos asignados, dependencias,
+ *   tiers con base editable, alta de volumen).
+ * - Cards por variedad a la derecha (espejo de tienda), con input por celda
+ *   que persiste overrides (PUT) o vuelve al global (DELETE/PUT global).
+ * - Cobertura bloqueante: sin huecos (toda celda computa).
+ *
+ * Lógica de precio en src/lib/attribute-volume-matrix.ts (testeada);
+ * acá solo fetch con credentials y pintura con clases admin existentes.
+ */
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import AdminSidebar from '../../components/AdminSidebar.astro';
+---
+
+<AdminLayout title="Matriz variedad × volumen — Admin">
+  <AdminSidebar active="matriz" />
+  <main class="admin-main">
+    <div class="admin-header">
+      <div>
+        <h1 class="headline-lg-mobile">Matriz variedad × volumen</h1>
+        <p class="body-md admin-subtitle">Precio final de cada variedad en cada volumen, sin huecos</p>
+      </div>
+    </div>
+
+    <div class="content-header">
+      <div class="toolbar">
+        <select id="mx-product" class="form-select body-md" aria-label="Producto">
+          <option value="">Cargando productos…</option>
+        </select>
+      </div>
+      <span class="badge badge--sm" id="mx-coverage" role="status">—</span>
+    </div>
+
+    <p class="form-error" id="mx-error" role="alert"></p>
+
+    <div class="mx-layout">
+      <aside class="mx-side" aria-label="Atributos y volúmenes">
+        <div class="mx-tabs" role="tablist" aria-label="Lateral">
+          <button type="button" class="mx-tab" role="tab" id="mx-tab-attr" aria-selected="true" aria-controls="mx-pane-attr" tabindex="0">Atributos</button>
+          <button type="button" class="mx-tab" role="tab" id="mx-tab-vol" aria-selected="false" aria-controls="mx-pane-vol" tabindex="-1">Volumen</button>
+        </div>
+        <div class="mx-pane" id="mx-pane-attr" role="tabpanel" aria-labelledby="mx-tab-attr">
+          <section aria-label="Módulos asignados">
+            <h2 class="label-sm">Módulos asignados</h2>
+            <div class="form-row" style="margin-bottom:8px">
+              <select id="mx-add-module" class="form-select body-md" aria-label="Agregar módulo">
+                <option value="">+ Agregar módulo</option>
+              </select>
+            </div>
+            <div id="mx-modules"><p class="attr-empty-state">Elegí un producto.</p></div>
+          </section>
+          <section aria-label="Dependencias" style="margin-top:16px">
+            <h2 class="label-sm">Dependencias</h2>
+            <div id="mx-deps"><p class="attr-empty-state">—</p></div>
+          </section>
+        </div>
+        <div class="mx-pane" id="mx-pane-vol" role="tabpanel" aria-labelledby="mx-tab-vol" hidden>
+          <section aria-label="Volúmenes">
+            <h2 class="label-sm">Volumen · precios por cantidad</h2>
+            <div id="mx-vols"><p class="attr-empty-state">—</p></div>
+            <div class="form-row" style="margin-top:8px">
+              <div class="form-group"><label class="label-sm" for="mx-new-qty">U.</label><input type="number" id="mx-new-qty" class="form-input form-input--sm" min="1" placeholder="48" /></div>
+              <div class="form-group"><label class="label-sm" for="mx-new-price">Base ₲</label><input type="number" id="mx-new-price" class="form-input form-input--sm" min="1" placeholder="16000" /></div>
+              <div class="form-group"><label class="label-sm">&nbsp;</label><button type="button" class="btn btn--secondary btn--sm" id="mx-add-vol">+ Volumen</button></div>
+            </div>
+          </section>
+        </div>
+      </aside>
+      <div class="mx-main">
+        <div class="attr-section-header">
+          <h2 class="label-sm" id="mx-cards-title">Cards por variedad</h2>
+          <button type="button" class="btn btn--primary btn--sm" id="mx-add-var">+ Agregar variedad</button>
+        </div>
+        <div id="mx-picker" hidden>
+          <div class="form-row">
+            <select id="mx-picker-value" class="form-select body-md" aria-label="Valor a agregar"></select>
+            <button type="button" class="btn btn--primary btn--sm" id="mx-picker-add">Agregar</button>
+          </div>
+        </div>
+        <div class="mx-grid" id="mx-cards"><p class="attr-empty-state">Elegí un producto para ver sus variedades.</p></div>
+      </div>
+    </div>
+  </main>
+</AdminLayout>
+
+<style>
+  .mx-layout { display: grid; grid-template-columns: 340px 1fr; gap: 16px; align-items: start; }
+  .mx-side { background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); }
+  .mx-tabs { display: flex; border-bottom: 1px solid rgba(62,72,80,.3); }
+  .mx-tab { flex: 1; background: none; border: none; color: var(--on-surface-variant); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 12px; cursor: pointer; }
+  .mx-tab[aria-selected="true"] { color: var(--primary); background: var(--primary-10); box-shadow: inset 0 -2px 0 var(--primary); }
+  .mx-pane { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .mx-pane[hidden] { display: none; }
+  .mx-pane h2 { margin: 0 0 8px; color: var(--on-surface-variant); }
+  .mx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 12px; }
+  .mx-card { background: rgba(31,31,31,.3); border: 1px solid rgba(62,72,80,.2); padding: 12px; }
+  .mx-card h3 { margin: 0; font-size: 16px; color: var(--on-surface); }
+  .mx-card .mono { font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant); }
+  .mx-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid rgba(62,72,80,.2); }
+  .mx-final { font-family: var(--font-mono); color: var(--tertiary); font-weight: 700; }
+  .mx-volrow { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(62,72,80,.2); }
+  @media (max-width: 920px) { .mx-layout { grid-template-columns: 1fr; } }
+</style>
+
+<script>
+  import { getApiUrl } from '../../lib/api-url';
+  import { loadProductList } from '../../lib/admin-products';
+  import {
+    activeTiers, finalPrice, selectedModifier, getCoverage, validateNewVolume,
+    type VolumeTier, type VolumeModifier,
+  } from '../../lib/attribute-volume-matrix';
+
+  const API_URL = getApiUrl();
+  const $ = (id: string) => document.getElementById(id);
+
+  let productId = '';
+  let modules: any[] = [];
+  let allModules: any[] = [];
+  let tiers: VolumeTier[] = [];
+  let overrides: VolumeModifier[] = [];
+  let apiAvailable = true;
+  let pickerModuleId = '';
+
+  function esc(s: unknown): string {
+    const d = document.createElement('div');
+    d.textContent = String(s ?? '');
+    return d.innerHTML;
+  }
+  function escId(id: unknown): string {
+    return String(id ?? '').replace(/[^a-zA-Z0-9\-_:]/g, '');
+  }
+  function fmt(n: number): string {
+    return `₲${(Number(n) || 0).toLocaleString('es-PY')}`;
+  }
+  function err(msg: string) {
+    const e = $('mx-error');
+    if (e) e.textContent = msg;
+  }
+
+  function valuesFlat(): any[] {
+    return modules.flatMap((m: any) => (m.values || []).map((v: any) => ({ ...v, module_name: m.name })));
+  }
+
+  function paintCoverage() {
+    const b = $('mx-coverage');
+    if (!b) return;
+    const at = activeTiers(tiers);
+    const vals = valuesFlat();
+    const total = at.length * vals.length;
+    b.textContent = total === 0
+      ? `0 — faltan ${at.length === 0 ? 'volúmenes' : 'variedades'}`
+      : `${total}/${total} sin huecos`;
+  }
+
+  async function loadProducts() {
+    try {
+      const r = await loadProductList(API_URL, { page: 1, limit: 100 });
+      const sel = $('mx-product') as HTMLSelectElement;
+      sel.innerHTML = '<option value="">Elegí un producto…</option>' +
+        r.items.map((p: any) => `<option value="${escId(p.id)}">${esc(p.name)}</option>`).join('');
+    } catch { err('No se pudieron cargar los productos.'); }
+  }
+
+  async function loadAll() {
+    if (!productId) return;
+    err('');
+    try {
+      const [aRes, mRes, tRes] = await Promise.all([
+        fetch(`${API_URL}/api/admin/products/${productId}/attributes`, { credentials: 'include' }),
+        fetch(`${API_URL}/api/admin/attributes/modules`, { credentials: 'include' }),
+        fetch(`${API_URL}/api/products/${productId}/prices`, { credentials: 'include' }),
+      ]);
+      if (aRes.ok) {
+        const d = await aRes.json();
+        modules = d.attributes || [];
+      }
+      if (mRes.ok) {
+        const d = await mRes.json();
+        allModules = d.data || [];
+      }
+      if (tRes.ok) {
+        const d = await tRes.json();
+        tiers = (d.prices || d.data || []).map((t: any) => ({
+          id: String(t.id), min_quantity: Number(t.min_quantity), price: Number(t.price), is_active: t.is_active ?? 1,
+        }));
+      }
+      await loadOverrides();
+      renderModules();
+      renderVols();
+      renderCards();
+    } catch { err('Error cargando la matriz del producto.'); }
+  }
+
+  async function loadOverrides() {
+    try {
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, { credentials: 'include' });
+      if (!res.ok) { overrides = []; apiAvailable = false; renderCards(); return; }
+      const data = await res.json().catch(() => []);
+      const rows = Array.isArray(data) ? data : (data?.volume_modifiers ?? data?.data ?? []);
+      overrides = rows;
+      apiAvailable = true;
+    } catch { overrides = []; apiAvailable = false; }
+    renderCards();
+  }
+
+  function modOf(valueId: string, tierQty: number, global: number): number {
+    return selectedModifier(valueId, tierQty, global, overrides);
+  }
+
+  function renderModules() {
+    const box = $('mx-modules');
+    if (!box) return;
+    const assigned = new Set(modules.map((m: any) => m.module_id));
+    const avail = allModules.filter((m: any) => !assigned.has(m.id));
+    const sel = $('mx-add-module') as HTMLSelectElement;
+    if (sel) {
+      sel.innerHTML = '<option value="">+ Agregar módulo</option>' +
+        avail.map((m: any) => `<option value="${escId(m.id)}">${esc(m.name)}</option>`).join('');
+    }
+    box.innerHTML = modules.length === 0
+      ? '<p class="attr-empty-state">Sin módulos asignados.</p>'
+      : modules.map((m: any) => `
+        <div class="attr-module-card" style="margin-bottom:8px">
+          <div class="attr-module-header">
+            <span class="attr-module-name">${esc(m.module_name)} <span class="badge badge--sm">${(m.values || []).length}</span></span>
+            <button type="button" class="btn btn--danger btn--sm" data-unassign="${escId(m.module_id)}">Quitar</button>
+          </div>
+          <div class="attr-values-list visible">
+            ${(m.values || []).map((v: any) => `
+              <div class="attr-value-row">
+                <span class="attr-value-label">${esc(v.label)}</span>
+                <span class="attr-value-price"><input type="number" class="form-input form-input--sm" style="width:90px" value="${Number(v.price_modifier) || 0}" data-mod="${escId(m.module_id)}:${escId(v.id)}" aria-label="Modifier global ${esc(v.label)}" /></span>
+              </div>`).join('') || '<p class="attr-empty-state">Sin valores.</p>'}
+          </div>
+          <div class="form-row" style="margin-top:8px">
+            <button type="button" class="btn btn--secondary btn--sm" data-addval="${escId(m.module_id)}">+ Agregar variedad</button>
+          </div>
+        </div>`).join('');
+    box.querySelectorAll('[data-unassign]').forEach((b) => b.addEventListener('click', async () => {
+      const mid = (b as HTMLElement).dataset.unassign!;
+      if (!confirm('¿Quitar módulo del producto?')) return;
+      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}`, { method: 'DELETE', credentials: 'include' });
+      await loadAll();
+    }));
+    box.querySelectorAll('[data-addval]').forEach((b) => b.addEventListener('click', () => openPicker((b as HTMLElement).dataset.addval!)));
+    box.querySelectorAll('[data-mod]').forEach((inp) => inp.addEventListener('change', async () => {
+      const [mid, vid] = (inp as HTMLElement).dataset.mod!.split(':');
+      const val = parseInt((inp as HTMLInputElement).value, 10) || 0;
+      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ price_modifier: val }),
+      });
+      await loadAll();
+    }));
+    renderDeps();
+  }
+
+  function renderDeps() {
+    const box = $('mx-deps');
+    if (box) box.innerHTML = '<p class="attr-empty-state">Se gestionan en Productos → Atributos.</p>';
+  }
+
+  function renderVols() {
+    const box = $('mx-vols');
+    if (!box) return;
+    const at = activeTiers(tiers);
+    box.innerHTML = at.length === 0
+      ? '<p class="attr-empty-state">Sin volúmenes: creá el primero abajo.</p>'
+      : at.map((t) => `<div class="mx-volrow"><span><b>${t.min_quantity}u</b></span><span class="mono">${fmt(t.price)}</span><span></span></div>`).join('');
+    paintCoverage();
+  }
+
+  function renderCards() {
+    const grid = $('mx-cards');
+    if (!grid) return;
+    const at = activeTiers(tiers);
+    const vals = valuesFlat();
+    const title = $('mx-cards-title');
+    if (title) title.textContent = `Cards por variedad (${vals.length} × ${at.length})`;
+    if (vals.length === 0 || at.length === 0) {
+      grid.innerHTML = '<p class="attr-empty-state">Faltan variedades o volúmenes.</p>';
+      paintCoverage();
+      return;
+    }
+    grid.innerHTML = vals.map((v: any, i: number) => `
+      <article class="mx-card">
+        <h3>${esc(v.label)}</h3>
+        <p class="mono">${esc(v.module_name || '')} · global ${fmt(Number(v.price_modifier) || 0)}</p>
+        ${at.map((t) => {
+          const ov = overrides.find((o) => o.value_id === v.id && o.min_quantity === t.min_quantity);
+          const cur = ov ? ov.price_modifier : '';
+          const unit = finalPrice(t.price, modOf(String(v.id), t.min_quantity, Number(v.price_modifier) || 0));
+          return `<div class="mx-row">
+            <span class="mono">${t.min_quantity}u · base ${fmt(t.price)}</span>
+            <input type="number" class="form-input form-input--sm" style="width:96px;text-align:right" value="${cur}" placeholder="${Number(v.price_modifier) || 0}" data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} ${t.min_quantity}u override" />
+          </div>
+          <div class="mx-row" style="border:none;padding-top:0"><span></span><span class="mx-final" id="mx-f-${i}-${t.min_quantity}">${fmt(unit)}</span></div>`;
+        }).join('')}
+      </article>`).join('');
+    grid.querySelectorAll('[data-cell]').forEach((inp) => inp.addEventListener('change', async () => {
+      const [vid, q] = (inp as HTMLElement).dataset.cell!.split(':');
+      const qty = Number(q);
+      const raw = (inp as HTMLInputElement).value;
+      if (raw === '') {
+        await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
+          method: 'DELETE', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ value_id: vid, min_quantity: qty }),
+        });
+      } else {
+        const pm = parseInt(raw, 10);
+        if (!Number.isFinite(pm)) { err('Override inválido.'); return; }
+        const res = await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ value_id: vid, min_quantity: qty, price_modifier: pm }),
+        });
+        if (!res.ok) { err('No se pudo guardar (¿backend sin matriz?).'); return; }
+      }
+      await loadOverrides();
+    }));
+    paintCoverage();
+  }
+
+  async function openPicker(moduleId: string) {
+    pickerModuleId = moduleId;
+    const pk = $('mx-picker');
+    const sel = $('mx-picker-value') as HTMLSelectElement;
+    if (!pk || !sel) return;
+    pk.hidden = false;
+    sel.innerHTML = '<option value="">Cargando…</option>';
+    const res = await fetch(`${API_URL}/api/admin/attributes/values?module_id=${moduleId}`, { credentials: 'include' });
+    const d = res.ok ? await res.json() : { data: [] };
+    const cur = (modules.find((m: any) => m.module_id === moduleId)?.values || []).map((v: any) => v.id);
+    const free = (d.data || []).filter((v: any) => !cur.includes(v.id));
+    sel.innerHTML = '<option value="">Elegí variedad…</option>' +
+      free.map((v: any) => `<option value="${escId(v.id)}">${esc(v.label)}</option>`).join('');
+    sel.focus();
+  }
+
+  function selectTab(which: 'attr' | 'vol') {
+    const ta = $('mx-tab-attr');
+    const tv = $('mx-tab-vol');
+    const pa = $('mx-pane-attr');
+    const pv = $('mx-pane-vol');
+    const isAttr = which === 'attr';
+    ta?.setAttribute('aria-selected', String(isAttr));
+    tv?.setAttribute('aria-selected', String(!isAttr));
+    ta?.setAttribute('tabindex', isAttr ? '0' : '-1');
+    tv?.setAttribute('tabindex', isAttr ? '-1' : '0');
+    if (pa) pa.hidden = !isAttr;
+    if (pv) pv.hidden = isAttr;
+  }
+
+  function initMatriz() {
+    loadProducts();
+    $('mx-product')?.addEventListener('change', (e) => {
+      productId = (e.target as HTMLSelectElement).value;
+      if (productId) loadAll();
+    });
+    $('mx-add-module')?.addEventListener('change', async (e) => {
+      const mid = (e.target as HTMLSelectElement).value;
+      if (!mid || !productId) return;
+      await fetch(`${API_URL}/api/admin/products/${productId}/attributes`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ module_id: mid }),
+      });
+      (e.target as HTMLSelectElement).value = '';
+      await loadAll();
+    });
+    $('mx-add-vol')?.addEventListener('click', async () => {
+      const q = parseInt(($('mx-new-qty') as HTMLInputElement)?.value, 10);
+      const p = parseInt(($('mx-new-price') as HTMLInputElement)?.value, 10);
+      const bad = validateNewVolume(q, p);
+      if (bad || !productId) { err(bad ?? 'Elegí un producto.'); return; }
+      const res = await fetch(`${API_URL}/api/products/${productId}/prices`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ minQuantity: q, price: p }),
+      });
+      if (!res.ok) { err('No se pudo crear el volumen (¿duplicado?).'); return; }
+      ($('mx-new-qty') as HTMLInputElement).value = '';
+      ($('mx-new-price') as HTMLInputElement).value = '';
+      await loadAll();
+    });
+    $('mx-add-var')?.addEventListener('click', () => {
+      const first = modules[0];
+      if (!first) { err('Asigná un módulo primero.'); return; }
+      selectTab('attr');
+      openPicker(first.module_id);
+    });
+    $('mx-picker-add')?.addEventListener('click', async () => {
+      const vid = ($('mx-picker-value') as HTMLSelectElement)?.value;
+      if (!vid || !pickerModuleId) return;
+      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${pickerModuleId}/values`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ value_id: vid, price_modifier: 0 }),
+      });
+      ($('mx-picker') as HTMLElement).hidden = true;
+      selectTab('vol');
+      await loadAll();
+    });
+    $('mx-tab-attr')?.addEventListener('click', () => selectTab('attr'));
+    $('mx-tab-vol')?.addEventListener('click', () => selectTab('vol'));
+    for (const [id, other] of [['mx-tab-attr', 'vol'] as const, ['mx-tab-vol', 'attr'] as const]) {
+      $(id)?.addEventListener('keydown', (e) => {
+        const k = (e as KeyboardEvent).key;
+        if (k === 'ArrowRight' || k === 'ArrowLeft') {
+          e.preventDefault();
+          selectTab(other);
+          $(other === 'vol' ? 'mx-tab-vol' : 'mx-tab-attr')?.focus();
+        }
+      });
+    }
+  }
+
+  if ((window as any).__mxInit) {
+    document.removeEventListener('astro:page-load', (window as any).__mxInit);
+  }
+  (window as any).__mxInit = initMatriz;
+  document.addEventListener('astro:page-load', (window as any).__mxInit);
+  initMatriz();
+</script>
