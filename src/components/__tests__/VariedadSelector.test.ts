@@ -28,8 +28,8 @@ const wcSource = readFileSync(
 );
 
 describe("variant-selector.js — active renderer registration (D1, REQ-8)", () => {
-  it("registers case 'VariedadSelector'", () => {
-    expect(wcSource).toContain("case 'VariedadSelector':");
+  it("registers case 'VariedadSelector' (normalized lowercase)", () => {
+    expect(wcSource).toContain("case 'variedadselector'");
   });
 
   it("reuses _renderSizeSelector (D1)", () => {
