@@ -926,3 +926,55 @@ tr:hover .cell-actions {
   padding: 8px;
   font-size: 12px;
 }
+
+/* Matriz: vista previa por variedad + notas de compatibilidad (inyectadas por JS) */
+.mx-preview {
+  margin-top: 12px;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px dashed rgba(62, 72, 80, 0.3);
+  border-radius: 0px;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+.mx-preview b {
+  color: var(--primary);
+}
+.mx-depnote {
+  margin-top: 8px;
+  border-top: 1px dashed rgba(62, 72, 80, 0.3);
+  padding-top: 8px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+.mx-depnote > div {
+  padding: 2px 0;
+}
+.mx-depnote b {
+  color: var(--on-surface);
+}
+.mx-pill-ok, .mx-pill-no {
+  display: inline-block;
+  padding: 2px 8px;
+  margin: 1px 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  border-radius: 0px;
+  white-space: nowrap;
+}
+.mx-pill-ok {
+  color: #4caf50;
+  border: 1px solid rgba(76, 175, 80, 0.5);
+  background: rgba(76, 175, 80, 0.08);
+}
+.mx-pill-no {
+  color: var(--error);
+  border: 1px solid rgba(255, 180, 171, 0.4);
+  background: rgba(255, 180, 171, 0.06);
+}
+
+/* Borrador sin guardar: borde amarillo para ver qué cambia al Guardar. */
+.mx-dirty {
+  border-color: var(--tertiary) !important;
+  box-shadow: 0 0 0 1px var(--tertiary);
+}

@@ -59,7 +59,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           </section>
           <section aria-label="Combinaciones" style="margin-top:16px">
             <h2 class="label-sm">Combinaciones</h2>
-            <p class="sub" style="font-size:12px">✓ = se pueden elegir juntos en la tienda.</p>
+            <p class="sub" style="font-size:12px">Tildá lo que combina. Lo destildado no se podrá elegir junto en la tienda. Los cambios acá se guardan al instante.</p>
             <div class="form-row">
               <div class="form-group"><label class="label-sm" for="mx-mx-rows">Filas</label><select id="mx-mx-rows" class="form-select"></select></div>
               <div class="form-group"><label class="label-sm" for="mx-mx-cols">Columnas</label><select id="mx-mx-cols" class="form-select"></select></div>
@@ -84,6 +84,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
               <div class="form-group"><label class="label-sm" for="mx-new-price">Base ₲</label><input type="number" id="mx-new-price" class="form-input form-input--sm" min="1" placeholder="16000" /></div>
               <div class="form-group"><label class="label-sm">&nbsp;</label><button type="button" class="btn btn--secondary btn--sm" id="mx-add-vol">+ Volumen</button></div>
             </div>
+            <p class="sub" style="font-size:12px">La base se edita acá pero recién se guarda con el botón Guardar de arriba.</p>
           </section>
         </div>
       </aside>
@@ -336,10 +337,12 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   }
   function fillDepModules() {
     const opts = modules.map((m: any) => `<option value="${escId(m.module_id)}">${esc(m.module_name)}</option>`).join('');
-    const pm = $('mx-dep-pmod') as HTMLSelectElement;
-    const cm = $('mx-dep-cmod') as HTMLSelectElement;
-    if (pm) pm.innerHTML = '<option value="">…</option>' + opts;
-    if (cm) cm.innerHTML = '<option value="">…</option>' + opts;
+    for (const id of ['mx-dep-pmod', 'mx-dep-cmod']) {
+      const sel = $(id) as HTMLSelectElement;
+      if (!sel) continue;
+      const html = '<option value="">…</option>' + opts;
+      if (sel.dataset.opts !== html) { sel.innerHTML = html; sel.dataset.opts = html; }
+    }
   }
   function depValues(moduleId: string): Promise<any[]> {
     if (!moduleId) return Promise.resolve([]);
@@ -458,19 +461,25 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       }
     }
     for (const g of seenOut.values()) out.push(`Si elegís <b>${esc(label)}</b> → ${esc(g.name)}: solo ${esc(g.all || g.vals.length === 0 ? 'todo' : g.vals.join(', '))}`);
-    const seenIn = new Map<string, { name: string, val: string, mine: boolean }>();
+    const groups = new Map<string, { pm: string, pv: string, name: string, val: string, rows: any[] }>();
     for (const d of allDeps) {
-      if (d.child_module_id === moduleId) {
-        const k = d.parent_module_id + '=' + d.parent_value_id;
-        const g = seenIn.get(k) || { name: d.parent_module_name || '', val: d.parent_value_label || '', mine: false };
-        if (!d.child_value_id || d.child_value_id === valueId) g.mine = true;
-        seenIn.set(k, g);
-      }
+      if (d.child_module_id !== moduleId) continue;
+      const k = d.parent_module_id + '=' + d.parent_value_id;
+      if (!groups.has(k)) groups.set(k, { pm: d.parent_module_id, pv: d.parent_value_id, name: d.parent_module_name || '', val: d.parent_value_label || '', rows: [] });
+      groups.get(k)!.rows.push(d);
     }
-    for (const g of seenIn.values()) {
-      out.push(g.mine
-        ? `Si ${esc(g.name)} es ${esc(g.val)} → esta variedad <b>sigue visible</b>`
-        : `Si ${esc(g.name)} es ${esc(g.val)} → esta variedad <b>se oculta</b>`);
+    const byParent = new Map<string, { name: string, ok: string[], no: string[] }>();
+    for (const g of groups.values()) {
+      const allowed = g.rows.some((d: any) => !d.child_value_id || String(d.child_value_id) === valueId);
+      const b = byParent.get(g.pm) || { name: g.name, ok: [] as string[], no: [] as string[] };
+      (allowed ? b.ok : b.no).push(g.val);
+      byParent.set(g.pm, b);
+    }
+    for (const b of byParent.values()) {
+      const pills = b.ok.map((v) => `<span class="mx-pill-ok">✓ ${esc(v)}</span>`).join(' ') +
+        (b.ok.length && b.no.length ? ' ' : '') +
+        b.no.map((v) => `<span class="mx-pill-no">✗ ${esc(v)}</span>`).join(' ');
+      out.push(`Combina en <b>${esc(b.name)}</b> con: ${pills}`);
     }
     return out.length === 0 ? '' : `<div class="mx-depnote">${out.map((o) => `<div>🔗 ${o}</div>`).join('')}</div>`;
   }
@@ -482,7 +491,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ? '<p class="attr-empty-state">Sin volúmenes: creá el primero abajo.</p>'
       : at.map((t: any) => `<div class="mx-volrow">
           <span><b>${t.min_quantity}u</b></span>
-          <input type="number" class="form-input form-input--sm" style="text-align:right" value="${stagedBase(t)}" data-base="${escId(String(t.id))}" aria-label="Base ${t.min_quantity}u" />
+          <input type="number" class="form-input form-input--sm${draft.has(`base:${String(t.id)}`) ? ' mx-dirty' : ''}" style="text-align:right" value="${stagedBase(t)}" data-base="${escId(String(t.id))}" aria-label="Base ${t.min_quantity}u" />
           <button type="button" class="btn btn--danger btn--sm" data-delvol="${escId(String(t.id))}:${t.min_quantity}" aria-label="Quitar volumen ${t.min_quantity}u">×</button>
         </div>`).join('');
     box.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', () => {
@@ -532,11 +541,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           const cur = ov ? (ov as any).price_modifier : '';
           return `<div class="mx-row">
             <span class="mono">${t.min_quantity}u · base ${fmt(stagedBase(t))}</span>
-            <input type="number" class="form-input form-input--sm" style="width:96px;text-align:right" value="${cur}" placeholder="${Number(v.price_modifier) || 0}" data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} ${t.min_quantity}u override" />
+            <input type="number" class="form-input form-input--sm${draft.has(`ov:${String(v.id)}:${t.min_quantity}`) ? ' mx-dirty' : ''}" style="width:96px;text-align:right" value="${cur}" placeholder="${Number(v.price_modifier) || 0}" data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} ${t.min_quantity}u override" />
           </div>`;
         }).join('')}
         <div class="mx-preview">Vista tienda → <b>${esc(v.label)}</b>: ${at.map((t) => {
-          const unit = finalPrice(t.price, modOf(String(v.id), t.min_quantity, Number(v.price_modifier) || 0));
+          const unit = finalPrice(stagedBase(t), modOf(String(v.id), t.min_quantity, Number(v.price_modifier) || 0));
           return `${t.min_quantity}u <span class="mx-final">${fmt(unit)}</span>`;
         }).join(' · ')}</div>
         ${depNotesFor(String(v.module_id), String(v.id), String(v.label))}
