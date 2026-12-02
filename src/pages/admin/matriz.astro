@@ -72,8 +72,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         <div class="mx-cover">
           <strong id="mx-cards-title">Cards por variedad</strong>
           <span class="badge badge--sm" id="mx-coverage" role="status">—</span>
-          <span style="flex:1"></span>
-          <button type="button" class="btn btn--primary btn--sm" id="mx-add-var">+ Agregar variedad</button>
         </div>
         <div id="mx-picker" hidden>
           <div class="form-row">
@@ -228,6 +226,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
               <div class="attr-value-row">
                 <span class="attr-value-label">${esc(v.label)}</span>
                 <span class="attr-value-price"><input type="number" class="form-input form-input--sm" style="width:90px" value="${Number(v.price_modifier) || 0}" data-mod="${escId(m.module_id)}:${escId(v.id)}" aria-label="Modifier global ${esc(v.label)}" /></span>
+                <button type="button" class="btn btn--danger btn--sm" data-delval="${escId(m.module_id)}:${escId(v.id)}" aria-label="Quitar valor ${esc(v.label)}">×</button>
               </div>`).join('') || '<p class="attr-empty-state">Sin valores.</p>'}
           </div>
           <div class="form-row" style="margin-top:8px">
@@ -238,6 +237,12 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       const mid = (b as HTMLElement).dataset.unassign!;
       if (!confirm('¿Quitar módulo del producto?')) return;
       await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}`, { method: 'DELETE', credentials: 'include' });
+      await loadAll();
+    }));
+    box.querySelectorAll('[data-delval]').forEach((b) => b.addEventListener('click', async () => {
+      const [mid, vid] = (b as HTMLElement).dataset.delval!.split(':');
+      if (!confirm('¿Quitar este valor del producto?')) return;
+      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, { method: 'DELETE', credentials: 'include' });
       await loadAll();
     }));
     box.querySelectorAll('[data-addval]').forEach((b) => b.addEventListener('click', () => openPicker((b as HTMLElement).dataset.addval!)));
@@ -423,12 +428,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ($('mx-new-qty') as HTMLInputElement).value = '';
       ($('mx-new-price') as HTMLInputElement).value = '';
       await loadAll();
-    });
-    $('mx-add-var')?.addEventListener('click', () => {
-      const first = modules[0];
-      if (!first) { err('Asigná un módulo primero.'); return; }
-      selectTab('attr');
-      openPicker(first.module_id);
     });
     $('mx-picker-add')?.addEventListener('click', async () => {
       const vid = ($('mx-picker-value') as HTMLSelectElement)?.value;
