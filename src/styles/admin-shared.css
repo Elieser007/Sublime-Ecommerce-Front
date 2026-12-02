@@ -973,6 +973,39 @@ tr:hover .cell-actions {
   background: rgba(255, 180, 171, 0.06);
 }
 
+/* Combinaciones editables dentro del card */
+.mx-comb-edit {
+  margin-top: 10px;
+  border-top: 1px dashed rgba(62, 72, 80, 0.3);
+  padding-top: 8px;
+  display: grid;
+  gap: 6px;
+}
+.mx-comb-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+button.mx-comb {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 8px;
+  margin: 1px 2px;
+  border-radius: 0px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--error);
+  border: 1px solid rgba(255, 180, 171, 0.4);
+  background: rgba(255, 180, 171, 0.06);
+}
+button.mx-comb.is-on {
+  color: #4caf50;
+  border-color: rgba(76, 175, 80, 0.5);
+  background: rgba(76, 175, 80, 0.08);
+}
+
 /* Borrador sin guardar: borde amarillo para ver qué cambia al Guardar. */
 .mx-dirty {
   border-color: var(--tertiary) !important;
