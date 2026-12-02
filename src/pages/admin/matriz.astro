@@ -29,9 +29,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 
     <div class="content-header">
       <div class="toolbar">
-        <select id="mx-product" class="form-select body-md" aria-label="Producto">
-          <option value="">Cargando productos…</option>
-        </select>
+        <a href="/admin/products" class="btn btn--secondary btn--sm">← Productos</a>
       </div>
       <span class="badge badge--sm" id="mx-coverage" role="status">—</span>
     </div>
@@ -109,7 +107,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 
 <script>
   import { getApiUrl } from '../../lib/api-url';
-  import { loadProductList } from '../../lib/admin-products';
   import {
     activeTiers, finalPrice, selectedModifier, getCoverage, validateNewVolume,
     type VolumeTier, type VolumeModifier,
@@ -155,20 +152,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     b.textContent = total === 0
       ? `0 — faltan ${at.length === 0 ? 'volúmenes' : 'variedades'}`
       : `${total}/${total} sin huecos`;
-  }
-
-  async function loadProducts(preselect?: string | null) {
-    try {
-      const r = await loadProductList(API_URL, { page: 1, limit: 100 });
-      const sel = $('mx-product') as HTMLSelectElement;
-      sel.innerHTML = '<option value="">Elegí un producto…</option>' +
-        r.items.map((p: any) => `<option value="${escId(p.id)}">${esc(p.name)}</option>`).join('');
-      if (preselect && r.items.some((p: any) => String(p.id) === preselect)) {
-        sel.value = preselect;
-        productId = preselect;
-        await loadAll();
-      }
-    } catch { err('No se pudieron cargar los productos.'); }
   }
 
   async function loadAll() {
@@ -402,12 +385,12 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   }
 
   function initMatriz() {
-    const pre = new URLSearchParams(location.search).get('product');
-    loadProducts(pre);
-    $('mx-product')?.addEventListener('change', (e) => {
-      productId = (e.target as HTMLSelectElement).value;
-      if (productId) loadAll();
-    });
+    productId = new URLSearchParams(location.search).get('product') || '';
+    if (!productId) {
+      err('Abrí la matriz desde un producto (botón 🧮 en Productos).');
+      return;
+    }
+    loadAll();
     $('mx-add-module')?.addEventListener('change', async (e) => {
       const mid = (e.target as HTMLSelectElement).value;
       if (!mid || !productId) return;
