@@ -143,7 +143,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   }
 
   function valuesFlat(): any[] {
-    return modules.flatMap((m: any) => (m.values || []).map((v: any) => ({ ...v, module_name: m.name })));
+    return modules.flatMap((m: any) => (m.values || []).map((v: any) => ({ ...v, module_id: m.module_id, module_name: m.name })));
   }
 
   function paintCoverage() {
@@ -260,9 +260,19 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     renderDeps();
   }
 
-  function renderDeps() {
+  async function renderDeps() {
     const box = $('mx-deps');
-    if (box) box.innerHTML = '<p class="attr-empty-state">Se gestionan en Productos → Atributos.</p>';
+    if (!box) return;
+    try {
+      const res = await fetch(`${API_URL}/api/admin/attributes/dependencies`, { credentials: 'include' });
+      if (!res.ok) { box.innerHTML = '<p class="attr-empty-state">No se pudieron cargar.</p>'; return; }
+      const d = await res.json();
+      const ids = new Set(modules.map((m: any) => m.module_id));
+      const rows = (d.data || []).filter((x: any) => ids.has(x.parent_module_id) && ids.has(x.child_module_id));
+      box.innerHTML = rows.length === 0
+        ? '<p class="attr-empty-state">Sin dependencias. Se crean en Productos → Atributos.</p>'
+        : rows.map((x: any) => `<div class="attr-dep-item"><span class="attr-dep-info">${esc(x.parent_module_name || '')}: ${esc(x.parent_value_label || '')} <span class="dep-arrow">→</span> ${esc(x.child_module_name || '')}</span></div>`).join('');
+    } catch { box.innerHTML = '<p class="attr-empty-state">No se pudieron cargar.</p>'; }
   }
 
   function renderVols() {
@@ -271,7 +281,29 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     const at = activeTiers(tiers);
     box.innerHTML = at.length === 0
       ? '<p class="attr-empty-state">Sin volúmenes: creá el primero abajo.</p>'
-      : at.map((t) => `<div class="mx-volrow"><span><b>${t.min_quantity}u</b></span><span class="mono">${fmt(t.price)}</span><span></span></div>`).join('');
+      : at.map((t: any) => `<div class="mx-volrow">
+          <span><b>${t.min_quantity}u</b></span>
+          <input type="number" class="form-input form-input--sm" style="text-align:right" value="${t.price}" data-base="${escId(String(t.id))}" aria-label="Base ${t.min_quantity}u" />
+          <button type="button" class="btn btn--danger btn--sm" data-delvol="${escId(String(t.id))}:${t.min_quantity}" aria-label="Quitar volumen ${t.min_quantity}u">×</button>
+        </div>`).join('');
+    box.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', async () => {
+      const tid = (inp as HTMLElement).dataset.base!;
+      const t = tiers.find((x: any) => String(x.id) === tid);
+      const p = parseInt((inp as HTMLInputElement).value, 10);
+      if (!t || !Number.isFinite(p) || p <= 0) { err('Base inválida.'); renderVols(); return; }
+      await fetch(`${API_URL}/api/products/${productId}/prices/${tid}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ minQuantity: t.min_quantity, price: p, isActive: true }),
+      });
+      await loadAll();
+    }));
+    box.querySelectorAll('[data-delvol]').forEach((b) => b.addEventListener('click', async () => {
+      const [tid, q] = (b as HTMLElement).dataset.delvol!.split(':');
+      if (activeTiers(tiers).length <= 1) { err('Necesitás al menos 1 volumen.'); return; }
+      if (!confirm(`¿Quitar volumen ${q}u?`)) return;
+      await fetch(`${API_URL}/api/products/${productId}/prices/${tid}`, { method: 'DELETE', credentials: 'include' });
+      await loadAll();
+    }));
     paintCoverage();
   }
 
@@ -289,8 +321,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     }
     grid.innerHTML = vals.map((v: any, i: number) => `
       <article class="mx-card">
-        <h3>${esc(v.label)}</h3>
-        <p class="mono">${esc(v.module_name || '')} · global ${fmt(Number(v.price_modifier) || 0)}</p>
+        <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
+          <div><h3>${esc(v.label)}</h3>
+          <p class="mono">${esc(v.module_name || '')} · global ${fmt(Number(v.price_modifier) || 0)}</p></div>
+          <button type="button" class="btn btn--danger btn--sm" data-delvar="${escId(String(v.module_id))}:${escId(String(v.id))}" aria-label="Quitar variedad ${esc(v.label)}">×</button>
+        </div>
         ${at.map((t) => {
           const ov = overrides.find((o) => o.value_id === v.id && o.min_quantity === t.min_quantity);
           const cur = ov ? ov.price_modifier : '';
@@ -302,6 +337,12 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           <div class="mx-row" style="border:none;padding-top:0"><span></span><span class="mx-final" id="mx-f-${i}-${t.min_quantity}">${fmt(unit)}</span></div>`;
         }).join('')}
       </article>`).join('');
+    grid.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', async () => {
+      const [mid, vid] = (b as HTMLElement).dataset.delvar!.split(':');
+      if (!confirm('¿Quitar esta variedad del producto?')) return;
+      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, { method: 'DELETE', credentials: 'include' });
+      await loadAll();
+    }));
     grid.querySelectorAll('[data-cell]').forEach((inp) => inp.addEventListener('change', async () => {
       const [vid, q] = (inp as HTMLElement).dataset.cell!.split(':');
       const qty = Number(q);
