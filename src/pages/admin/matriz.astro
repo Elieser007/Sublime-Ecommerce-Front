@@ -157,12 +157,17 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       : `${total}/${total} sin huecos`;
   }
 
-  async function loadProducts() {
+  async function loadProducts(preselect?: string | null) {
     try {
       const r = await loadProductList(API_URL, { page: 1, limit: 100 });
       const sel = $('mx-product') as HTMLSelectElement;
       sel.innerHTML = '<option value="">Elegí un producto…</option>' +
         r.items.map((p: any) => `<option value="${escId(p.id)}">${esc(p.name)}</option>`).join('');
+      if (preselect && r.items.some((p: any) => String(p.id) === preselect)) {
+        sel.value = preselect;
+        productId = preselect;
+        await loadAll();
+      }
     } catch { err('No se pudieron cargar los productos.'); }
   }
 
@@ -397,7 +402,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   }
 
   function initMatriz() {
-    loadProducts();
+    const pre = new URLSearchParams(location.search).get('product');
+    loadProducts(pre);
     $('mx-product')?.addEventListener('change', (e) => {
       productId = (e.target as HTMLSelectElement).value;
       if (productId) loadAll();

@@ -619,9 +619,8 @@ const columns = [
         return `<span class="badge ${isActive ? 'badge--active' : 'badge--inactive'}"><span class="badge-dot"></span>${isActive ? 'Activo' : 'Inactivo'}</span>`;
       case 'actions':
         return `<div class="cell-actions">
-          <button class="ta-btn ta-btn--attr" onclick="openAttributeManager('${escapeHtml(p.id)}')" title="Atributos">🏷️</button>
+          <a class="ta-btn" href="/admin/matriz?product=${escapeHtml(p.id)}" title="Matriz">🧮</a>
           <button class="ta-btn" onclick="editProduct('${escapeHtml(p.id)}')" title="Editar">✏️</button>
-          <button class="ta-btn ta-btn--price" onclick="openPricing('${escapeHtml(p.id)}')" title="Precios">💰</button>
           ${isActive
             ? `<button class="ta-btn ta-btn--delete" onclick="confirmToggleStatus('${escapeHtml(p.id)}', false)" title="Desactivar">🗑️</button>`
             : `<button class="ta-btn ta-btn--warning" onclick="confirmToggleStatus('${escapeHtml(p.id)}', true)" title="Reactivar">🔄</button>`}
