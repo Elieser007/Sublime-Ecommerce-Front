@@ -50,6 +50,12 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
               </select>
             </div>
             <div id="mx-modules"><p class="attr-empty-state">Elegí un producto.</p></div>
+            <div id="mx-picker" hidden>
+              <div class="form-row">
+                <select id="mx-picker-value" class="form-select body-md" aria-label="Valor a agregar"></select>
+                <button type="button" class="btn btn--primary btn--sm" id="mx-picker-add">Agregar</button>
+              </div>
+            </div>
           </section>
           <section aria-label="Dependencias" style="margin-top:16px">
             <h2 class="label-sm">Dependencias</h2>
@@ -72,12 +78,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         <div class="mx-cover">
           <strong id="mx-cards-title">Cards por variedad</strong>
           <span class="badge badge--sm" id="mx-coverage" role="status">—</span>
-        </div>
-        <div id="mx-picker" hidden>
-          <div class="form-row">
-            <select id="mx-picker-value" class="form-select body-md" aria-label="Valor a agregar"></select>
-            <button type="button" class="btn btn--primary btn--sm" id="mx-picker-add">Agregar</button>
-          </div>
         </div>
         <div class="mx-grid" id="mx-cards"><p class="attr-empty-state">Elegí un producto para ver sus variedades.</p></div>
       </div>
