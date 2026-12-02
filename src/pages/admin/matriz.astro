@@ -60,6 +60,12 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           <section aria-label="Dependencias" style="margin-top:16px">
             <h2 class="label-sm">Dependencias</h2>
             <div id="mx-deps"><p class="attr-empty-state">—</p></div>
+            <div class="form-group" style="margin-top:8px"><label class="label-sm" for="mx-dep-pmod">Módulo padre</label><select id="mx-dep-pmod" class="form-select body-md"><option value="">Seleccionar…</option></select></div>
+            <div class="form-group"><label class="label-sm" for="mx-dep-pval">Valor padre</label><select id="mx-dep-pval" class="form-select body-md" disabled><option value="">Módulo primero</option></select></div>
+            <div class="form-group"><label class="label-sm" for="mx-dep-cmod">Módulo hijo</label><select id="mx-dep-cmod" class="form-select body-md"><option value="">Seleccionar…</option></select></div>
+            <div class="form-group"><label class="label-sm">Valores hijos (opcional: vacío = todo el módulo)</label><div id="mx-dep-cvals" class="attr-checklist"><p class="attr-empty-state">Módulo hijo primero</p></div></div>
+            <p class="form-error" id="mx-dep-err"></p>
+            <button type="button" class="btn btn--secondary btn--sm" id="mx-dep-add">+ Dependencia</button>
           </section>
         </div>
         <div class="mx-pane" id="mx-pane-vol" role="tabpanel" aria-labelledby="mx-tab-vol" hidden>
@@ -78,6 +84,9 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         <div class="mx-cover">
           <strong id="mx-cards-title">Cards por variedad</strong>
           <span class="badge badge--sm" id="mx-coverage" role="status">—</span>
+          <span style="flex:1"></span>
+          <button type="button" class="btn btn--secondary btn--sm" id="mx-discard" hidden>Descartar</button>
+          <button type="button" class="btn btn--primary btn--sm" id="mx-save" disabled>Guardar</button>
         </div>
         <div class="mx-grid" id="mx-cards"><p class="attr-empty-state">Elegí un producto para ver sus variedades.</p></div>
       </div>
@@ -125,6 +134,9 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   let overrides: VolumeModifier[] = [];
   let apiAvailable = true;
   let pickerModuleId = '';
+  // Borrador: nada toca el server hasta "Guardar". Clave ov:<valueId>:<qty>
+  // (price null = volver al global) o base:<tierId>.
+  let draft = new Map<string, { kind: 'ov', valueId: string, qty: number, price: number | null } | { kind: 'base', tierId: string, qty: number, price: number }>();
 
   function esc(s: unknown): string {
     const d = document.createElement('div');
@@ -147,6 +159,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   }
 
   function paintCoverage() {
+    paintDraft();
     const b = $('mx-coverage');
     if (!b) return;
     const at = activeTiers(tiers);
@@ -160,6 +173,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   async function loadAll() {
     if (!productId) return;
     err('');
+    draft.clear();
     try {
       const [aRes, mRes, tRes] = await Promise.all([
         fetch(`${API_URL}/api/admin/products/${productId}/attributes`, { credentials: 'include' }),
@@ -199,8 +213,26 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     renderCards();
   }
 
-  function modOf(valueId: string, tierQty: number, global: number): number {
+  function stagedMod(valueId: string, tierQty: number, global: number): number {
+    const d = draft.get(`ov:${valueId}:${tierQty}`);
+    if (d && d.kind === 'ov') return d.price === null ? global : d.price;
     return selectedModifier(valueId, tierQty, global, overrides);
+  }
+  function stagedBase(t: any): number {
+    const d = draft.get(`base:${t.id}`);
+    if (d && d.kind === 'base') return d.price;
+    return t.price;
+  }
+  function modOf(valueId: string, tierQty: number, global: number): number {
+    return stagedMod(valueId, tierQty, global);
+  }
+  function draftCount(): number { return draft.size; }
+  function paintDraft() {
+    const save = $('mx-save') as HTMLButtonElement;
+    const disc = $('mx-discard') as HTMLButtonElement;
+    const n = draftCount();
+    if (save) { save.disabled = n === 0; save.textContent = n === 0 ? 'Guardar' : `Guardar (${n})`; }
+    if (disc) disc.hidden = n === 0;
   }
 
   function renderModules() {
@@ -260,6 +292,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 
   async function renderDeps() {
     const box = $('mx-deps');
+    fillDepModules();
     if (!box) return;
     try {
       const res = await fetch(`${API_URL}/api/admin/attributes/dependencies`, { credentials: 'include' });
@@ -268,9 +301,31 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       const ids = new Set(modules.map((m: any) => m.module_id));
       const rows = (d.data || []).filter((x: any) => ids.has(x.parent_module_id) && ids.has(x.child_module_id));
       box.innerHTML = rows.length === 0
-        ? '<p class="attr-empty-state">Sin dependencias. Se crean en Productos → Atributos.</p>'
-        : rows.map((x: any) => `<div class="attr-dep-item"><span class="attr-dep-info">${esc(x.parent_module_name || '')}: ${esc(x.parent_value_label || '')} <span class="dep-arrow">→</span> ${esc(x.child_module_name || '')}</span></div>`).join('');
+        ? '<p class="attr-empty-state">Sin dependencias.</p>'
+        : rows.map((x: any) => `<div class="attr-dep-item">
+            <span class="attr-dep-info">${esc(x.parent_module_name || '')}: ${esc(x.parent_value_label || '')} <span class="dep-arrow">→</span> ${esc(x.child_module_name || '')}${x.child_value_label ? ': ' + esc(x.child_value_label) : ''}</span>
+            <button type="button" class="btn btn--danger btn--sm" data-deldep="${escId(String(x.id))}" aria-label="Eliminar dependencia">×</button>
+          </div>`).join('');
+      box.querySelectorAll('[data-deldep]').forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm('¿Eliminar esta dependencia?')) return;
+        await fetch(`${API_URL}/api/admin/attributes/dependencies/${(b as HTMLElement).dataset.deldep}`, { method: 'DELETE', credentials: 'include' });
+        renderDeps();
+      }));
     } catch { box.innerHTML = '<p class="attr-empty-state">No se pudieron cargar.</p>'; }
+  }
+  function fillDepModules() {
+    const opts = modules.map((m: any) => `<option value="${escId(m.module_id)}">${esc(m.module_name)}</option>`).join('');
+    const pm = $('mx-dep-pmod') as HTMLSelectElement;
+    const cm = $('mx-dep-cmod') as HTMLSelectElement;
+    if (pm) pm.innerHTML = '<option value="">Seleccionar…</option>' + opts;
+    if (cm) cm.innerHTML = '<option value="">Seleccionar…</option>' + opts;
+  }
+  async function depValues(moduleId: string): Promise<any[]> {
+    if (!moduleId) return [];
+    const res = await fetch(`${API_URL}/api/admin/attributes/values?module_id=${moduleId}`, { credentials: 'include' });
+    if (!res.ok) return [];
+    const d = await res.json();
+    return d.data || [];
   }
 
   function renderVols() {
@@ -281,19 +336,16 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ? '<p class="attr-empty-state">Sin volúmenes: creá el primero abajo.</p>'
       : at.map((t: any) => `<div class="mx-volrow">
           <span><b>${t.min_quantity}u</b></span>
-          <input type="number" class="form-input form-input--sm" style="text-align:right" value="${t.price}" data-base="${escId(String(t.id))}" aria-label="Base ${t.min_quantity}u" />
+          <input type="number" class="form-input form-input--sm" style="text-align:right" value="${stagedBase(t)}" data-base="${escId(String(t.id))}" aria-label="Base ${t.min_quantity}u" />
           <button type="button" class="btn btn--danger btn--sm" data-delvol="${escId(String(t.id))}:${t.min_quantity}" aria-label="Quitar volumen ${t.min_quantity}u">×</button>
         </div>`).join('');
-    box.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', async () => {
+    box.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', () => {
       const tid = (inp as HTMLElement).dataset.base!;
       const t = tiers.find((x: any) => String(x.id) === tid);
       const p = parseInt((inp as HTMLInputElement).value, 10);
-      if (!t || !Number.isFinite(p) || p <= 0) { err('Base inválida.'); renderVols(); return; }
-      await fetch(`${API_URL}/api/products/${productId}/prices/${tid}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ minQuantity: t.min_quantity, price: p, isActive: true }),
-      });
-      await loadAll();
+      if (!t || !Number.isFinite(p) || p <= 0) { err('Base inválida.'); renderVols(); renderCards(); return; }
+      draft.set(`base:${tid}`, { kind: 'base', tierId: tid, qty: t.min_quantity, price: p });
+      renderVols(); renderCards();
     }));
     box.querySelectorAll('[data-delvol]').forEach((b) => b.addEventListener('click', async () => {
       const [tid, q] = (b as HTMLElement).dataset.delvol!.split(':');
@@ -326,10 +378,14 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           <button type="button" class="btn btn--danger btn--sm" data-delvar="${escId(String(v.module_id))}:${escId(String(v.id))}" aria-label="Quitar variedad ${esc(v.label)}">×</button>
         </div>
         ${at.map((t) => {
-          const ov = overrides.find((o) => o.value_id === v.id && o.min_quantity === t.min_quantity);
-          const cur = ov ? ov.price_modifier : '';
+          const dk = `ov:${String(v.id)}:${t.min_quantity}`;
+          const dd = draft.get(dk);
+          const ov = dd
+            ? (dd.kind === 'ov' && dd.price !== null ? { price_modifier: dd.price } : null)
+            : overrides.find((o) => o.value_id === v.id && o.min_quantity === t.min_quantity);
+          const cur = ov ? (ov as any).price_modifier : '';
           return `<div class="mx-row">
-            <span class="mono">${t.min_quantity}u · base ${fmt(t.price)}</span>
+            <span class="mono">${t.min_quantity}u · base ${fmt(stagedBase(t))}</span>
             <input type="number" class="form-input form-input--sm" style="width:96px;text-align:right" value="${cur}" placeholder="${Number(v.price_modifier) || 0}" data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} ${t.min_quantity}u override" />
           </div>`;
         }).join('')}
@@ -344,25 +400,18 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, { method: 'DELETE', credentials: 'include' });
       await loadAll();
     }));
-    grid.querySelectorAll('[data-cell]').forEach((inp) => inp.addEventListener('change', async () => {
+    grid.querySelectorAll('[data-cell]').forEach((inp) => inp.addEventListener('change', () => {
       const [vid, q] = (inp as HTMLElement).dataset.cell!.split(':');
       const qty = Number(q);
       const raw = (inp as HTMLInputElement).value;
       if (raw === '') {
-        await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
-          method: 'DELETE', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-          body: JSON.stringify({ value_id: vid, min_quantity: qty }),
-        });
+        draft.set(`ov:${vid}:${qty}`, { kind: 'ov', valueId: vid, qty, price: null });
       } else {
         const pm = parseInt(raw, 10);
         if (!Number.isFinite(pm)) { err('Override inválido.'); return; }
-        const res = await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-          body: JSON.stringify({ value_id: vid, min_quantity: qty, price_modifier: pm }),
-        });
-        if (!res.ok) { err('No se pudo guardar (¿backend sin matriz?).'); return; }
+        draft.set(`ov:${vid}:${qty}`, { kind: 'ov', valueId: vid, qty, price: pm });
       }
-      await loadOverrides();
+      renderCards();
     }));
     paintCoverage();
   }
@@ -399,11 +448,13 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 
   function initMatriz() {
     productId = new URLSearchParams(location.search).get('product') || '';
+    if ((window as any).__mxWired) { if (productId) loadAll(); else err('Abrí la matriz desde un producto (botón 🧮 en Productos).'); return; }
+    (window as any).__mxWired = true;
     if (!productId) {
       err('Abrí la matriz desde un producto (botón 🧮 en Productos).');
-      return;
+    } else {
+      loadAll();
     }
-    loadAll();
     $('mx-add-module')?.addEventListener('change', async (e) => {
       const mid = (e.target as HTMLSelectElement).value;
       if (!mid || !productId) return;
@@ -439,6 +490,84 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ($('mx-picker') as HTMLElement).hidden = true;
       selectTab('vol');
       await loadAll();
+    });
+    $('mx-save')?.addEventListener('click', async () => {
+      const entries = [...draft.entries()];
+      if (!entries.length) return;
+      const btn = $('mx-save') as HTMLButtonElement;
+      btn.disabled = true;
+      btn.textContent = 'Guardando…';
+      err('');
+      let fails = 0;
+      for (const [key, d] of entries) {
+        try {
+          let ok = false;
+          if (d.kind === 'ov') {
+            const res = d.price === null
+              ? await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
+                  method: 'DELETE', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+                  body: JSON.stringify({ value_id: d.valueId, min_quantity: d.qty }),
+                })
+              : await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
+                  method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+                  body: JSON.stringify({ value_id: d.valueId, min_quantity: d.qty, price_modifier: d.price }),
+                });
+            ok = res.ok;
+          } else {
+            const t = tiers.find((x: any) => String(x.id) === d.tierId);
+            if (!t) { fails++; continue; }
+            const res = await fetch(`${API_URL}/api/products/${productId}/prices/${d.tierId}`, {
+              method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+              body: JSON.stringify({ minQuantity: t.min_quantity, price: d.price, isActive: true }),
+            });
+            ok = res.ok;
+          }
+          if (ok) draft.delete(key);
+          else fails++;
+        } catch { fails++; }
+      }
+      if (fails > 0) err(`Se guardaron ${entries.length - fails} de ${entries.length} cambios (${fails} fallaron, quedan en borrador).`);
+      await loadAll();
+    });
+    $('mx-discard')?.addEventListener('click', () => { loadAll(); });
+    $('mx-dep-pmod')?.addEventListener('change', async (e) => {
+      const mid = (e.target as HTMLSelectElement).value;
+      const vs = $('mx-dep-pval') as HTMLSelectElement;
+      vs.disabled = !mid;
+      vs.innerHTML = '<option value="">Seleccionar…</option>' +
+        (await depValues(mid)).map((v: any) => `<option value="${escId(v.id)}">${esc(v.label)}</option>`).join('');
+    });
+    $('mx-dep-cmod')?.addEventListener('change', async (e) => {
+      const mid = (e.target as HTMLSelectElement).value;
+      const box = $('mx-dep-cvals');
+      if (!box) return;
+      if (!mid) { box.innerHTML = '<p class="attr-empty-state">Módulo hijo primero</p>'; return; }
+      const vs = await depValues(mid);
+      box.innerHTML = vs.length === 0
+        ? '<p class="attr-empty-state">Sin valores.</p>'
+        : vs.map((v: any) => `<label class="attr-checklist-item"><input type="checkbox" name="mxChildValues" value="${escId(v.id)}" /> ${esc(v.label)}</label>`).join('');
+    });
+    $('mx-dep-add')?.addEventListener('click', async () => {
+      const pmod = ($('mx-dep-pmod') as HTMLSelectElement)?.value;
+      const pval = ($('mx-dep-pval') as HTMLSelectElement)?.value;
+      const cmod = ($('mx-dep-cmod') as HTMLSelectElement)?.value;
+      const cerr = $('mx-dep-err');
+      if (cerr) cerr.textContent = '';
+      if (!pmod || !pval || !cmod) { if (cerr) cerr.textContent = 'Completá módulo y valor padre, y módulo hijo.'; return; }
+      if (pmod === cmod) { if (cerr) cerr.textContent = 'El hijo debe ser distinto del padre.'; return; }
+      const checked = [...document.querySelectorAll('input[name="mxChildValues"]:checked')] as HTMLInputElement[];
+      const childIds = checked.map((c) => c.value);
+      const targets = childIds.length > 0 ? childIds : [null];
+      let fails = 0;
+      for (const cid of targets) {
+        const res = await fetch(`${API_URL}/api/admin/attributes/dependencies`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ parent_module_id: pmod, parent_value_id: pval, child_module_id: cmod, child_value_id: cid }),
+        });
+        if (!res.ok) fails++;
+      }
+      if (fails > 0 && cerr) cerr.textContent = `${fails} dependencias fallaron (¿duplicadas?).`;
+      renderDeps();
     });
     $('mx-tab-attr')?.addEventListener('click', () => selectTab('attr'));
     $('mx-tab-vol')?.addEventListener('click', () => selectTab('vol'));
