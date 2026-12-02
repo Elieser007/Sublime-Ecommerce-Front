@@ -826,3 +826,103 @@ tr:hover .cell-actions {
     flex-shrink: 0;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   MATRIZ ATRIBUTOS × VOLUMEN (página /admin/matriz + pane modal)
+   DUPLICATE STYLE SYSTEM — by design, not a bug.
+
+   Las cards (.mx-card/.mx-row/.mx-volrow/.mx-preview) y el pane del
+   modal (.avm-card/.avm-row) se inyectan vía innerHTML en el cliente.
+   Los estilos scoped de Astro (data-astro-cid) NUNCA aplican a nodos
+   creados por JS — estas reglas globales visten ese markup inyectado.
+   Las copias scoped en matriz.astro / AttributeManager.astro quedan
+   como documentación; el render real lo pinta esto.
+
+   Keep in sync with the template literals when changing classes.
+   ═══════════════════════════════════════════════════════════════ */
+.mx-card {
+  background: rgba(31, 31, 31, 0.3);
+  border: 1px solid rgba(62, 72, 80, 0.2);
+  border-radius: 0px;
+  padding: 16px;
+}
+.mx-card h3 {
+  margin: 0 0 2px;
+  font-size: 18px;
+  color: var(--on-surface);
+}
+.mx-card .mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+.mx-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(62, 72, 80, 0.2);
+}
+.mx-final {
+  font-family: var(--font-mono);
+  color: var(--tertiary);
+  font-weight: 700;
+}
+.mx-preview {
+  margin-top: 12px;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px dashed rgba(62, 72, 80, 0.3);
+  border-radius: 0px;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+.mx-preview b {
+  color: var(--primary);
+}
+.mx-volrow {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid rgba(62, 72, 80, 0.2);
+}
+.avm-card {
+  background: rgba(31, 31, 31, 0.3);
+  border: 1px solid rgba(62, 72, 80, 0.2);
+  border-radius: 0px;
+  padding: 10px;
+}
+.avm-card h5 {
+  margin: 0 0 2px;
+  color: var(--on-surface);
+  font-size: 14px;
+}
+.avm-card .mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+.avm-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(62, 72, 80, 0.2);
+  font-size: 13px;
+}
+.avm-final {
+  font-family: var(--font-mono);
+  color: var(--tertiary);
+  font-weight: 700;
+}
+.avm-missing {
+  border: 1px dashed rgba(255, 180, 171, 0.5);
+  color: var(--error);
+  border-radius: 0px;
+  padding: 8px;
+  font-size: 12px;
+}
