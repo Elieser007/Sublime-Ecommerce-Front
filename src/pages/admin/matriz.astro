@@ -418,7 +418,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({ minQuantity: q, price: p }),
       });
-      if (!res.ok) { err('No se pudo crear el volumen (¿duplicado?).'); return; }
+      if (res.status === 409) { err(`El volumen ${q}u ya existe para este producto: editalo en la lista o borralo antes.`); return; }
+      if (!res.ok) { const e = await res.json().catch(() => ({} as any)); err((e as any).error || 'No se pudo crear el volumen.'); return; }
       ($('mx-new-qty') as HTMLInputElement).value = '';
       ($('mx-new-price') as HTMLInputElement).value = '';
       await loadAll();
