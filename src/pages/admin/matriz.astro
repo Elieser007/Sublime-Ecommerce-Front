@@ -31,7 +31,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       <div class="toolbar">
         <a href="/admin/products" class="btn btn--secondary btn--sm">← Productos</a>
       </div>
-      <span class="badge badge--sm" id="mx-coverage" role="status">—</span>
     </div>
 
     <p class="form-error" id="mx-error" role="alert"></p>
@@ -70,8 +69,10 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         </div>
       </aside>
       <div class="mx-main">
-        <div class="attr-section-header">
-          <h2 class="label-sm" id="mx-cards-title">Cards por variedad</h2>
+        <div class="mx-cover">
+          <strong id="mx-cards-title">Cards por variedad</strong>
+          <span class="badge badge--sm" id="mx-coverage" role="status">—</span>
+          <span style="flex:1"></span>
           <button type="button" class="btn btn--primary btn--sm" id="mx-add-var">+ Agregar variedad</button>
         </div>
         <div id="mx-picker" hidden>
@@ -87,21 +88,25 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 </AdminLayout>
 
 <style>
-  .mx-layout { display: grid; grid-template-columns: 340px 1fr; gap: 16px; align-items: start; }
-  .mx-side { background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); }
+  .mx-layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+  .mx-side { background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); padding: 0; position: sticky; top: 16px; }
   .mx-tabs { display: flex; border-bottom: 1px solid rgba(62,72,80,.3); }
   .mx-tab { flex: 1; background: none; border: none; color: var(--on-surface-variant); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 12px; cursor: pointer; }
   .mx-tab[aria-selected="true"] { color: var(--primary); background: var(--primary-10); box-shadow: inset 0 -2px 0 var(--primary); }
-  .mx-pane { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .mx-pane { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
   .mx-pane[hidden] { display: none; }
   .mx-pane h2 { margin: 0 0 8px; color: var(--on-surface-variant); }
-  .mx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 12px; }
-  .mx-card { background: rgba(31,31,31,.3); border: 1px solid rgba(62,72,80,.2); padding: 12px; }
-  .mx-card h3 { margin: 0; font-size: 16px; color: var(--on-surface); }
+  .mx-cover { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); padding: 12px; }
+  .mx-cover strong { color: var(--on-surface); font-size: 14px; }
+  .mx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-top: 16px; }
+  .mx-card { background: rgba(31,31,31,.3); border: 1px solid rgba(62,72,80,.2); padding: 16px; }
+  .mx-card h3 { margin: 0 0 2px; font-size: 18px; color: var(--on-surface); }
   .mx-card .mono { font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant); }
-  .mx-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid rgba(62,72,80,.2); }
+  .mx-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(62,72,80,.2); }
   .mx-final { font-family: var(--font-mono); color: var(--tertiary); font-weight: 700; }
-  .mx-volrow { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid rgba(62,72,80,.2); }
+  .mx-preview { margin-top: 12px; background: rgba(0,0,0,.4); border: 1px dashed rgba(62,72,80,.3); padding: 12px; font-size: 13px; color: var(--on-surface-variant); }
+  .mx-preview b { color: var(--primary); }
+  .mx-volrow { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid rgba(62,72,80,.2); }
   @media (max-width: 920px) { .mx-layout { grid-template-columns: 1fr; } }
 </style>
 
@@ -301,7 +306,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     const at = activeTiers(tiers);
     const vals = valuesFlat();
     const title = $('mx-cards-title');
-    if (title) title.textContent = `Cards por variedad (${vals.length} × ${at.length})`;
+    const modName = modules[0]?.module_name || 'Matriz';
+    if (title) title.textContent = `${modName} · ${vals.length} variedades × ${at.length} volúmenes = ${vals.length * at.length} precios`;
     if (vals.length === 0 || at.length === 0) {
       grid.innerHTML = '<p class="attr-empty-state">Faltan variedades o volúmenes.</p>';
       paintCoverage();
@@ -317,13 +323,15 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         ${at.map((t) => {
           const ov = overrides.find((o) => o.value_id === v.id && o.min_quantity === t.min_quantity);
           const cur = ov ? ov.price_modifier : '';
-          const unit = finalPrice(t.price, modOf(String(v.id), t.min_quantity, Number(v.price_modifier) || 0));
           return `<div class="mx-row">
             <span class="mono">${t.min_quantity}u · base ${fmt(t.price)}</span>
             <input type="number" class="form-input form-input--sm" style="width:96px;text-align:right" value="${cur}" placeholder="${Number(v.price_modifier) || 0}" data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} ${t.min_quantity}u override" />
-          </div>
-          <div class="mx-row" style="border:none;padding-top:0"><span></span><span class="mx-final" id="mx-f-${i}-${t.min_quantity}">${fmt(unit)}</span></div>`;
+          </div>`;
         }).join('')}
+        <div class="mx-preview">Vista tienda → <b>${esc(v.label)}</b>: ${at.map((t) => {
+          const unit = finalPrice(t.price, modOf(String(v.id), t.min_quantity, Number(v.price_modifier) || 0));
+          return `${t.min_quantity}u <span class="mx-final">${fmt(unit)}</span>`;
+        }).join(' · ')}</div>
       </article>`).join('');
     grid.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', async () => {
       const [mid, vid] = (b as HTMLElement).dataset.delvar!.split(':');
