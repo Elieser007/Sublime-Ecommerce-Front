@@ -619,7 +619,7 @@ const columns = [
         return `<span class="badge ${isActive ? 'badge--active' : 'badge--inactive'}"><span class="badge-dot"></span>${isActive ? 'Activo' : 'Inactivo'}</span>`;
       case 'actions':
         return `<div class="cell-actions">
-          <a class="ta-btn" href="/admin/matriz?product=${escapeHtml(p.id)}" title="Matriz">🧮</a>
+          <a class="ta-btn" href="/admin/matriz?product=${escapeHtml(p.id)}" title="Abrir matriz de precios" aria-label="Abrir matriz de precios">🧮</a>
           <button class="ta-btn" onclick="editProduct('${escapeHtml(p.id)}')" title="Editar">✏️</button>
           ${isActive
             ? `<button class="ta-btn ta-btn--delete" onclick="confirmToggleStatus('${escapeHtml(p.id)}', false)" title="Desactivar">🗑️</button>`

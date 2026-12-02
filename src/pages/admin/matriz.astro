@@ -23,7 +23,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     <div class="admin-header">
       <div>
         <h1 class="headline-lg-mobile">Matriz variedad × volumen</h1>
-        <p class="body-md admin-subtitle">Precio final de cada variedad en cada volumen, sin huecos</p>
+        <p class="body-md admin-subtitle">Precio final de cada variedad en cada volumen. La celda vacía usa el global: ninguna combinación queda sin precio.</p>
       </div>
     </div>
 
@@ -44,6 +44,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         <div class="mx-pane" id="mx-pane-attr" role="tabpanel" aria-labelledby="mx-tab-attr">
           <section aria-label="Módulos asignados">
             <h2 class="label-sm">Módulos asignados</h2>
+            <p class="sub" style="font-size:12px">Un módulo agrupa opciones: ej. Material → Algodón, Poliéster.</p>
             <div class="form-row" style="margin-bottom:8px">
               <select id="mx-add-module" class="form-select body-md" aria-label="Agregar módulo">
                 <option value="">+ Agregar módulo</option>
@@ -67,10 +68,10 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             <div id="mx-matrix" style="overflow-x:auto"></div>
             <p class="form-error" id="mx-matrix-err"></p>
             <details id="mx-dep-adv" style="margin-top:8px">
-              <summary class="label-sm" style="cursor:pointer">Avanzado: reglas por frase</summary>
+              <summary class="label-sm" style="cursor:pointer">Avanzado: reglas (opcional)</summary>
               <div id="mx-deps" style="margin-top:8px"><p class="attr-empty-state">—</p></div>
               <p class="mx-rule">Si <select id="mx-dep-pmod" class="form-select" aria-label="Módulo padre"><option value="">…</option></select> es <select id="mx-dep-pval" class="form-select" aria-label="Valor padre" disabled><option value="">…</option></select> → en <select id="mx-dep-cmod" class="form-select" aria-label="Módulo hijo"><option value="">…</option></select> solo vale <span id="mx-dep-cvals" class="mx-rulevals"><span class="attr-empty-state">todo</span></span> <button type="button" class="btn btn--secondary btn--sm" id="mx-dep-add">Crear regla</button></p>
-              <p class="sub" style="font-size:12px">Sin tildar valores = vale todo el módulo hijo.</p>
+              <p class="sub" style="font-size:12px">Solo si la tabla de tildes no alcanza. Si no creás reglas, vale todo lo tildado arriba. Sin tildar valores, valen todos los del módulo hijo.</p>
               <p class="form-error" id="mx-dep-err"></p>
             </details>
           </section>
@@ -78,9 +79,10 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         <div class="mx-pane" id="mx-pane-vol" role="tabpanel" aria-labelledby="mx-tab-vol" hidden>
           <section aria-label="Volúmenes">
             <h2 class="label-sm">Volumen · precios por cantidad</h2>
+            <p class="sub" style="font-size:12px">Escalones de cantidad: desde esa cantidad rige su precio base (ej. 6u → ₲225.000).</p>
             <div id="mx-vols"><p class="attr-empty-state">—</p></div>
             <div class="form-row" style="margin-top:8px">
-              <div class="form-group"><label class="label-sm" for="mx-new-qty">U.</label><input type="number" id="mx-new-qty" class="form-input form-input--sm" min="1" placeholder="48" /></div>
+              <div class="form-group"><label class="label-sm" for="mx-new-qty">Desde (u.)</label><input type="number" id="mx-new-qty" class="form-input form-input--sm" min="1" placeholder="48" /></div>
               <div class="form-group"><label class="label-sm" for="mx-new-price">Base ₲</label><input type="number" id="mx-new-price" class="form-input form-input--sm" min="1" placeholder="16000" /></div>
               <div class="form-group"><label class="label-sm">&nbsp;</label><button type="button" class="btn btn--secondary btn--sm" id="mx-add-vol">+ Volumen</button></div>
             </div>
@@ -96,6 +98,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           <button type="button" class="btn btn--secondary btn--sm" id="mx-discard" hidden>Descartar</button>
           <button type="button" class="btn btn--primary btn--sm" id="mx-save" disabled>Guardar</button>
         </div>
+        <p class="sub" id="mx-legend" style="font-size:12px">El <b>global</b> se suma al precio en todos los volúmenes (se edita en el lateral). La <b>celda vacía</b> usa el global. Lo que cambies antes de Guardar queda marcado.</p>
         <div class="mx-grid" id="mx-cards"><p class="attr-empty-state">Elegí un producto para ver sus variedades.</p></div>
       </div>
     </div>
@@ -185,7 +188,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     const total = at.length * vals.length;
     b.textContent = total === 0
       ? `0 — faltan ${at.length === 0 ? 'volúmenes' : 'variedades'}`
-      : `${total}/${total} sin huecos`;
+      : `${total}/${total} ✓`;
+    b.title = 'Todas las combinaciones tienen precio (propio o global)';
   }
 
   async function loadAll() {
@@ -451,12 +455,14 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 
   function depNotesFor(moduleId: string, valueId: string, label: string): string {
     const out: string[] = [];
+    const knownValues = new Set<string>();
+    for (const m of modules) for (const v of ((m as any).values || [])) knownValues.add(String(v.id));
     const seenOut = new Map<string, { name: string, vals: string[], all: boolean }>();
     for (const d of allDeps) {
       if (d.parent_module_id === moduleId && d.parent_value_id === valueId) {
         const g = seenOut.get(d.child_module_id) || { name: d.child_module_name || '', vals: [] as string[], all: false };
         if (!d.child_value_id) g.all = true;
-        else if (d.child_value_label) g.vals.push(d.child_value_label);
+        else if (d.child_value_label && knownValues.has(String(d.child_value_id))) g.vals.push(d.child_value_label);
         seenOut.set(d.child_module_id, g);
       }
     }
@@ -464,6 +470,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     const groups = new Map<string, { pm: string, pv: string, name: string, val: string, rows: any[] }>();
     for (const d of allDeps) {
       if (d.child_module_id !== moduleId) continue;
+      if (!knownValues.has(String(d.parent_value_id))) continue;
       const k = d.parent_module_id + '=' + d.parent_value_id;
       if (!groups.has(k)) groups.set(k, { pm: d.parent_module_id, pv: d.parent_value_id, name: d.parent_module_name || '', val: d.parent_value_label || '', rows: [] });
       groups.get(k)!.rows.push(d);
@@ -518,8 +525,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     const at = activeTiers(tiers);
     const vals = valuesFlat();
     const title = $('mx-cards-title');
-    const modName = modules[0]?.module_name || 'Matriz';
-    if (title) title.textContent = `${modName} · ${vals.length} variedades × ${at.length} volúmenes = ${vals.length * at.length} precios`;
+    if (title) title.textContent = `${vals.length} variedades × ${at.length} volúmenes = ${vals.length * at.length} precios`;
     if (vals.length === 0 || at.length === 0) {
       grid.innerHTML = '<p class="attr-empty-state">Faltan variedades o volúmenes.</p>';
       paintCoverage();
@@ -529,8 +535,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       <article class="mx-card">
         <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
           <div><h3>${esc(v.label)}</h3>
-          <p class="mono">${esc(v.module_name || '')} · global ${fmt(Number(v.price_modifier) || 0)}</p></div>
-          <button type="button" class="btn btn--danger btn--sm" data-delvar="${escId(String(v.module_id))}:${escId(String(v.id))}" aria-label="Quitar variedad ${esc(v.label)}">×</button>
+          <p class="mono" title="Se suma al precio en todos los volúmenes. Se edita en el lateral (Atributos).">${esc(v.module_name || '')} · global ${fmt(Number(v.price_modifier) || 0)}</p></div>
+          <button type="button" class="btn btn--danger btn--sm" data-delvar="${escId(String(v.module_id))}:${escId(String(v.id))}" title="Quitar esta variedad del producto" aria-label="Quitar variedad ${esc(v.label)}">×</button>
         </div>
         ${at.map((t) => {
           const dk = `ov:${String(v.id)}:${t.min_quantity}`;
