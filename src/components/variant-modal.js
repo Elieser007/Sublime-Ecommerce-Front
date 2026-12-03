@@ -1,9 +1,9 @@
 import { addToCartWithOptions, updateCartBadge } from '../lib/cart.js';
+import { explicitTierPrice } from '../lib/attribute-volume-matrix';
 import { escapeHtml, sanitizeUrl } from '../lib/escape-html';
 import { formatPrice } from '../lib/format';
 import { isSelectionComplete } from '../lib/variant-logic';
 import {
-  explicitTierPrice,
   isClosedWorld,
   quickAddBlockMessage,
   resolveConfigurationPrice,

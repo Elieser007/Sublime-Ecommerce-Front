@@ -17,7 +17,7 @@ import { getRelatedProducts } from '../../lib/product-related';
 import { getCatalogBuildData, EMPTY_VARIANTS_DATA, type BakedVariantData } from '../../lib/catalog-build';
 import { resolveVariantUiState } from '../../lib/variant-fallback';
 import { isClosedWorld } from '../../lib/variant-filter';
-import { unitPriceForTier, explicitTierPrice } from '../../lib/attribute-volume-matrix';
+import { unitPriceForTier } from '../../lib/attribute-volume-matrix';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import PriceTierList from '../../components/PriceTierList.astro';
 import ProductGallery from '../../components/ProductGallery.astro';
@@ -287,6 +287,7 @@ const varietyPriceMatrix = tiers.length > 0
     getProductImageUrl,
   } from '../../lib/public-api';
   import { getTierPrice, getTierForQuantity } from '../../lib/price-utils';
+  import { explicitTierPrice } from '../../lib/attribute-volume-matrix';
   import { buildCartMessage } from '../../lib/whatsapp';
   import { isSelectionComplete } from '../../lib/variant-logic';
   import {
