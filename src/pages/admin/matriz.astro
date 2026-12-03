@@ -9,6 +9,9 @@
  * - Cards por variedad a la derecha (espejo de tienda), con input por celda
  *   que persiste overrides (PUT) o vuelve al global (DELETE/PUT global).
  * - Cobertura bloqueante: sin huecos (toda celda computa).
+ * - F1 C7: "Combinaciones declaradas" arriba (tilde de existencia + stock por
+ *   fila, mundo cerrado). El editor viejo de exclusiones queda debajo, plegado
+ *   como legado hasta C10.
  *
  * Lógica de precio en src/lib/attribute-volume-matrix.ts (testeada);
  * acá solo fetch con credentials y pintura con clases admin existentes.
@@ -35,6 +38,34 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 
     <p class="form-error" id="mx-error" role="alert"></p>
 
+    <section class="mx-configs" aria-labelledby="mx-configs-title">
+      <div class="mx-cover">
+        <strong id="mx-configs-title">Combinaciones declaradas</strong>
+        <span class="badge badge--sm" id="mx-config-count" role="status">—</span>
+        <span style="flex:1"></span>
+        <button type="button" class="btn btn--secondary btn--sm" id="mx-configs-reload">Actualizar</button>
+      </div>
+      <p class="sub mx-help"><b>Qué es declarar:</b> acá decís qué combinaciones existen de verdad. <b>Solo lo tildado</b> se puede ver y comprar en la tienda; lo que no está declarado no existe para el cliente. Se guarda al instante (no hace falta Guardar).</p>
+      <p class="sub mx-help"><b>Stock:</b> cuántas unidades hay de esa combinación. Si llega a <b>0</b>, la combinación sigue declarada pero la tienda la muestra <b>sin stock</b> y no se puede comprar. Dejá el campo <b>vacío</b> si no querés controlar cantidades (sin control: nunca se agota).</p>
+      <p class="sub mx-help"><b>Desactivar</b> deja la combinación declarada pero fuera de la tienda (ej. la pausás un tiempo). <b>Destildar</b> la borra: la combinación deja de existir.</p>
+      <div class="mx-config-wrap">
+        <table class="mx-configs-table">
+          <thead>
+            <tr>
+              <th scope="col">Combinación</th>
+              <th scope="col">Existe</th>
+              <th scope="col">Stock</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Acción</th>
+            </tr>
+          </thead>
+          <tbody id="mx-configs-body">
+            <tr><td colspan="5" class="attr-empty-state">Elegí un producto para ver sus combinaciones.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <div class="mx-layout">
       <aside class="mx-side" aria-label="Atributos y volúmenes">
         <div class="mx-tabs" role="tablist" aria-label="Lateral">
@@ -58,14 +89,17 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
               </div>
             </div>
           </section>
-          <section aria-label="Dependencias" style="margin-top:16px">
-            <h2 class="label-sm">Dependencias (limitantes)</h2>
+          <details class="mx-legacy" id="mx-legacy-deps">
+            <summary>Legado (se retira en C10) · Dependencias (limitantes)</summary>
+            <section aria-label="Dependencias" style="margin-top:8px">
+              <h2 class="label-sm">Dependencias (limitantes)</h2>
             <p class="sub" style="font-size:12px">Marcá qué valores vale cada variedad. Lo destildado no se podrá elegir junto en la tienda y se guarda al instante. Ej.: si Material PINO solo vale en Talle M y L, destildá el resto.</p>
             <p class="mx-rule"><b>SI</b> <select id="mx-dep-pmod" class="form-select" aria-label="Módulo padre"><option value="">…</option></select> <b>ES</b> <select id="mx-dep-pval" class="form-select" aria-label="Valor padre" disabled><option value="">…</option></select> <b>→ EN</b> <select id="mx-dep-cmod" class="form-select" aria-label="Módulo hijo"><option value="">…</option></select> <b>SOLO EXISTEN:</b> <span id="mx-dep-cvals" class="mx-rulevals"><span class="attr-empty-state">elegí el módulo hijo</span></span> <button type="button" class="btn btn--secondary btn--sm" id="mx-dep-add">Crear regla</button></p>
               <div id="mx-deps" style="margin-top:8px"><p class="attr-empty-state">—</p></div>
               <p class="sub" style="font-size:12px">Solo si las tildes no alcanzan. Si no creás reglas, vale todo lo asignado arriba. Solo se ofrecen valores asignados a este producto y hay que tildar al menos uno: no se crean reglas comodín.</p>
               <p class="form-error" id="mx-dep-err"></p>
-          </section>
+            </section>
+          </details>
         </div>
         <div class="mx-pane" id="mx-pane-vol" role="tabpanel" aria-labelledby="mx-tab-vol" hidden>
           <section aria-label="Volúmenes">
@@ -135,8 +169,10 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 <script>
   import { getApiUrl } from '../../lib/api-url';
   import {
-    activeTiers, finalPrice, selectedModifier, getCoverage, validateNewVolume,
-    type VolumeTier, type VolumeModifier,
+    activeTiers, finalPrice, selectedModifier, validateNewVolume,
+    configurationStatus, enumerateValueTuples, getConfigurationCoverage,
+    indexConfigurations, parseStockInput,
+    type VolumeTier, type VolumeModifier, type ProductConfiguration, type ValueTuple,
   } from '../../lib/attribute-volume-matrix';
 
   const API_URL = getApiUrl();
@@ -149,6 +185,12 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   let overrides: VolumeModifier[] = [];
   let apiAvailable = true;
   let pickerModuleId = '';
+  // F1 C7: combinaciones declaradas (mundo cerrado). `configsAvailable`
+  // distingue "producto viejo sin declarar" de "endpoint no disponible".
+  let configs: ProductConfiguration[] = [];
+  let configsAvailable = false;
+  let configTuples: ValueTuple[] = [];
+  let configIndex = new Map<string, ProductConfiguration>();
   // Borrador: nada toca el server hasta "Guardar". Clave ov:<valueId>:<qty>
   // (price null = volver al global) o base:<tierId>.
   let draft = new Map<string, { kind: 'ov', valueId: string, qty: number, price: number | null } | { kind: 'base', tierId: string, qty: number, price: number }>();
@@ -177,9 +219,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     paintDraft();
     const b = $('mx-coverage');
     if (!b) return;
-    // Cobertura real (F0 C3): tuplas declaradas por las allowlists actuales
-    // contra el producto cartesiano de los valores asignados al producto.
-    const cov = getCoverage(tiers, valuesFlat(), allDeps);
+    // F1 C7: cobertura = combinaciones declaradas ACTIVAS contra el producto
+    // cartesiano. Si el producto todavía no tiene ninguna fila declarada (datos
+    // viejos), el helper cae a las allowlists viejas y lo marca `legacy`.
+    const cov = getConfigurationCoverage(tiers, valuesFlat(), configs, allDeps);
+    const legacy = cov.source === 'legacy';
     if (!cov.hasValues) {
       b.textContent = '0 — faltan variedades';
       b.title = 'Asigná variedades al producto para calcular la cobertura.';
@@ -190,13 +234,22 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       b.title = 'Creá al menos un volumen activo para calcular la cobertura.';
       return;
     }
-    b.textContent = cov.missing > 0
-      ? `${cov.ok}/${cov.total} declaradas · faltan ${cov.missing}`
-      : `${cov.ok}/${cov.total} declaradas`;
+    const counts = cov.active === cov.total
+      ? `${cov.active}/${cov.total} declaradas`
+      : `${cov.active}/${cov.total} declaradas · faltan ${cov.missing}`;
+    b.textContent = legacy ? `${counts} (reglas viejas)` : counts;
+    const extras: string[] = [];
+    if (!legacy && cov.inactive > 0) extras.push(`${cov.inactive} desactivada(s)`);
+    if (!legacy && cov.soldOut > 0) extras.push(`${cov.soldOut} sin stock`);
     const hidden = cov.missing - cov.undeclared.length;
+    const head = legacy
+      ? (configsAvailable
+          ? 'Este producto todavía no tiene combinaciones declaradas: la cobertura usa las reglas viejas (allowlists). Declaradas abajo.'
+          : 'El backend de combinaciones no respondió: la cobertura usa las reglas viejas (allowlists).')
+      : 'Cobertura = combinaciones declaradas y activas contra todas las combinaciones posibles del producto.';
     b.title = cov.missing > 0
-      ? `Falta declarar en las reglas: ${cov.undeclared.join(' · ')}${hidden > 0 ? ` · y ${hidden} más` : ''}`
-      : 'Todas las combinaciones posibles del producto están declaradas.';
+      ? `${head} Falta declarar: ${cov.undeclared.join(' · ')}${hidden > 0 ? ` · y ${hidden} más` : ''}${extras.length ? ` · ${extras.join(' · ')}` : ''}`
+      : `${head} ${extras.length ? extras.join(' · ') : 'Todas las combinaciones posibles están declaradas y activas.'}`;
   }
 
   async function loadAll() {
@@ -204,10 +257,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     err('');
     draft.clear();
     try {
-      const [aRes, mRes, tRes] = await Promise.all([
+      const [aRes, mRes, tRes, cRes] = await Promise.all([
         fetch(`${API_URL}/api/admin/products/${productId}/attributes`, { credentials: 'include' }),
         fetch(`${API_URL}/api/admin/attributes/modules`, { credentials: 'include' }),
         fetch(`${API_URL}/api/products/${productId}/prices`, { credentials: 'include' }),
+        fetch(`${API_URL}/api/admin/products/${productId}/configurations`, { credentials: 'include' }),
       ]);
       if (aRes.ok) {
         const d = await aRes.json();
@@ -223,10 +277,14 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           id: String(t.id), min_quantity: Number(t.min_quantity), price: Number(t.price), is_active: t.is_active ?? 1,
         }));
       }
+      configsAvailable = cRes.ok;
+      const cfgJson: any = cRes.ok ? await cRes.json().catch(() => ({})) : {};
+      configs = Array.isArray(cfgJson?.data) ? cfgJson.data : [];
       await loadOverrides();
       renderModules();
       renderVols();
       renderCards();
+      renderConfigs();
     } catch { err('Error cargando la matriz del producto.'); }
   }
 
@@ -382,7 +440,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   function mxValuesOf(moduleId: string): any[] {
     return (modules.find((m: any) => m.module_id === moduleId)?.values || []);
   }
-  // Dependencias ahora se editan en los cards (depEditorFor).
+  // Dependencias (legado, C10 las retira) se editan dentro de cada card vía
+  // legacyBlock → depEditorFor.
   function mxRowsFor(parentValueId: string, childModuleId: string): any[] {
     return allDeps.filter((d: any) => d.parent_value_id === parentValueId && d.child_module_id === childModuleId);
   }
@@ -480,6 +539,12 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     }
     return lines.length === 0 ? '' : `<div class="mx-depnote">${lines.map((o) => `<div>🔗 ${o} <span class="sub">(se cambia en su card)</span></div>`).join('')}</div>`;
   }
+  /** Editor viejo de exclusiones por variedad, plegado como legado (C10 lo retira). */
+  function legacyBlock(moduleId: string, valueId: string, label: string): string {
+    const html = depEditorFor(moduleId, valueId, label) + incomingNoteFor(moduleId, valueId);
+    if (!html) return '';
+    return `<details class="mx-legacy mx-legacy-inline"><summary>Legado (se retira en C10) · exclusiones de esta variedad</summary>${html}</details>`;
+  }
   async function renderVols() {
     const box = $('mx-vols');
     if (!box) return;
@@ -544,8 +609,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           const unit = finalPrice(stagedBase(t), modOf(String(v.id), t.min_quantity, Number(v.price_modifier) || 0));
           return `${t.min_quantity}u <span class="mx-final">${fmt(unit)}</span>`;
         }).join(' · ')}</div>
-        ${depEditorFor(String(v.module_id), String(v.id), String(v.label))}
-        ${incomingNoteFor(String(v.module_id), String(v.id))}
+        ${legacyBlock(String(v.module_id), String(v.id), String(v.label))}
       </article>`).join('');
     grid.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', async () => {
       const [mid, vid] = (b as HTMLElement).dataset.delvar!.split(':');
@@ -572,6 +636,137 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       renderCards();
     }));
     paintCoverage();
+  }
+
+  async function loadConfigs(): Promise<void> {
+    if (!productId) { configs = []; configsAvailable = false; return; }
+    try {
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations`, { credentials: 'include' });
+      if (!res.ok) { configs = []; configsAvailable = false; return; }
+      const d = await res.json().catch(() => ({} as any));
+      configs = Array.isArray((d as any)?.data) ? (d as any).data : [];
+      configsAvailable = true;
+    } catch { configs = []; configsAvailable = false; }
+  }
+
+  const CFG_STATUS_LABEL: Record<string, string> = { active: 'activa', sold_out: 'sin stock', inactive: 'inactiva' };
+
+  /**
+   * F1 C7: tabla del producto cartesiano. Cada fila es una combinación
+   * declarable; el tilde declara/borra (POST/DELETE), el botón desactiva o
+   * re-activa (PUT toggle) y el input de stock guarda al instante (PUT stock).
+   */
+  function renderConfigs() {
+    const body = $('mx-configs-body');
+    const badge = $('mx-config-count');
+    if (!body) return;
+    if (!productId) {
+      body.innerHTML = '<tr><td colspan="5" class="attr-empty-state">Elegí un producto para ver sus combinaciones.</td></tr>';
+      if (badge) badge.textContent = '—';
+      return;
+    }
+    const en = enumerateValueTuples(valuesFlat());
+    configTuples = en.tuples;
+    configIndex = indexConfigurations(configs);
+    if (configTuples.length === 0) {
+      body.innerHTML = '<tr><td colspan="5" class="attr-empty-state">Asigná variedades al producto para declarar combinaciones.</td></tr>';
+      if (badge) badge.textContent = '0';
+      return;
+    }
+    let active = 0;
+    let declared = 0;
+    const rows = configTuples.map((tuple, i) => {
+      const cfg = configIndex.get(tuple.key);
+      const status = cfg ? configurationStatus(cfg) : null;
+      if (cfg) declared++;
+      if (status === 'active' || status === 'sold_out') active++;
+      const label = tuple.labels.join(' + ');
+      const stock = cfg && cfg.stock !== null && cfg.stock !== undefined ? String(cfg.stock) : '';
+      const action = !cfg
+        ? '<span class="sub" style="font-size:11px">—</span>'
+        : status === 'inactive'
+          ? `<button type="button" class="btn btn--secondary btn--sm" data-cfg-activate="${i}">Activar</button>`
+          : `<button type="button" class="btn btn--secondary btn--sm" data-cfg-deactivate="${i}">Desactivar</button>`;
+      return `<tr class="mx-cfg-row${status ? ` mx-cfg-row--${status}` : ' is-undeclared'}">
+        <th scope="row">${esc(label)}</th>
+        <td><input type="checkbox" data-cfg-check="${i}"${cfg ? ' checked' : ''} aria-label="Existe: ${esc(label)}" /></td>
+        <td><input type="number" min="0" step="1" class="form-input form-input--sm" value="${esc(stock)}" placeholder="sin control" data-cfg-stock="${i}"${cfg ? '' : ' disabled'} aria-label="Stock de ${esc(label)}" /></td>
+        <td><span class="mx-cfg-pill mx-cfg-pill--${status ?? 'none'}">${status ? CFG_STATUS_LABEL[status] : 'no existe'}</span></td>
+        <td>${action}</td>
+      </tr>`;
+    });
+    body.innerHTML = rows.join('') +
+      (en.truncated ? `<tr><td colspan="5" class="sub" style="font-size:12px">Hay demasiadas combinaciones: se muestran las primeras ${configTuples.length}. Reducí valores asignados para verlas todas.</td></tr>` : '');
+    if (badge) {
+      badge.textContent = `${active}/${configTuples.length} activas`;
+      badge.title = `${declared} declarada(s) · ${active} activa(s) (lo que ve la tienda) · ${configTuples.length - declared} sin declarar`;
+    }
+    if (!configsAvailable) {
+      body.innerHTML += '<tr><td colspan="5" class="sub" style="font-size:12px">No se pudo cargar el backend de combinaciones: las tildes y el stock no van a guardar hasta que responda el endpoint <code>/configurations</code>.</td></tr>';
+    }
+
+    body.querySelectorAll('[data-cfg-check]').forEach((el) => el.addEventListener('change', async () => {
+      const i = Number((el as HTMLElement).dataset.cfgCheck);
+      const tuple = configTuples[i];
+      if (!tuple) return;
+      const cfg = configIndex.get(tuple.key);
+      const want = (el as HTMLInputElement).checked;
+      err('');
+      if (want && !cfg) {
+        const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ value_ids: tuple.value_ids }),
+        });
+        if (!res.ok) {
+          const e = await res.json().catch(() => ({} as any));
+          err((e as any)?.error || 'No se pudo declarar la combinación.');
+        }
+      } else if (!want && cfg) {
+        const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}`, {
+          method: 'DELETE', credentials: 'include',
+        });
+        if (!res.ok) err('No se pudo borrar la combinación declarada.');
+      }
+      await loadConfigs();
+      renderConfigs();
+      paintCoverage();
+    }));
+
+    body.querySelectorAll('[data-cfg-stock]').forEach((el) => el.addEventListener('change', async () => {
+      const i = Number((el as HTMLElement).dataset.cfgStock);
+      const tuple = configTuples[i];
+      const cfg = tuple ? configIndex.get(tuple.key) : undefined;
+      if (!cfg) return;
+      const parsed = parseStockInput((el as HTMLInputElement).value);
+      err('');
+      if (!parsed.ok) { err(parsed.error); renderConfigs(); return; }
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}/stock`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ stock: parsed.stock }),
+      });
+      if (!res.ok) err('No se pudo guardar el stock (entero ≥ 0 o vacío).');
+      await loadConfigs();
+      renderConfigs();
+      paintCoverage();
+    }));
+
+    body.querySelectorAll('[data-cfg-activate], [data-cfg-deactivate]').forEach((el) => el.addEventListener('click', async () => {
+      const btn = el as HTMLElement;
+      const on = btn.dataset.cfgActivate !== undefined;
+      const i = Number(on ? btn.dataset.cfgActivate : btn.dataset.cfgDeactivate);
+      const tuple = configTuples[i];
+      const cfg = tuple ? configIndex.get(tuple.key) : undefined;
+      if (!cfg) return;
+      err('');
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ is_active: on }),
+      });
+      if (!res.ok) err('No se pudo cambiar el estado de la combinación.');
+      await loadConfigs();
+      renderConfigs();
+      paintCoverage();
+    }));
   }
 
   async function openPicker(moduleId: string) {
@@ -688,6 +883,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       await loadAll();
     });
     $('mx-discard')?.addEventListener('click', () => { loadAll(); });
+    $('mx-configs-reload')?.addEventListener('click', async () => {
+      await loadConfigs();
+      renderConfigs();
+      paintCoverage();
+    });
     $('mx-dep-pmod')?.addEventListener('change', async (e) => {
       const mid = (e.target as HTMLSelectElement).value;
       const vs = $('mx-dep-pval') as HTMLSelectElement;

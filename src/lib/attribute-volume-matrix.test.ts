@@ -1,15 +1,23 @@
 import { describe, it, expect } from 'vitest';
 import {
   activeTiers,
+  canonicalValueIds,
+  configurationKey,
+  configurationStatus,
+  enumerateValueTuples,
   finalPrice,
   formatGs,
+  getConfigurationCoverage,
   getCoverage,
+  indexConfigurations,
   normalizeVolumeModifiers,
+  parseStockInput,
   selectedModifier,
   sumModifiers,
   unitPriceForTier,
   validateNewVolume,
   validateNewVariety,
+  type ProductConfiguration,
 } from './attribute-volume-matrix';
 
 const OVERRIDES = [
@@ -229,5 +237,140 @@ describe('attribute-volume-matrix (artboard 02)', () => {
 
   it('sin dueño las filas sin value_id se descartan (shape admin corrupto)', () => {
     expect(normalizeVolumeModifiers([{ min_quantity: 10, price_modifier: 500 }])).toEqual([]);
+  });
+});
+
+// ─── F1 C7: combinaciones declaradas (mundo cerrado) ────────────────
+const TIER_OK = [{ id: 't1', min_quantity: 1, price: 1000 }];
+const VALUES_2X2 = [
+  { id: 'algodon', label: 'Algodón', price_modifier: 0, module_id: 'm-mat', module_name: 'Material' },
+  { id: 'lino', label: 'Lino', price_modifier: 0, module_id: 'm-mat', module_name: 'Material' },
+  { id: 's', label: 'S', price_modifier: 0, module_id: 'm-talle', module_name: 'Talle' },
+  { id: 'm', label: 'M', price_modifier: 0, module_id: 'm-talle', module_name: 'Talle' },
+];
+const mkCfg = (id: string, valueIds: string[], extra: Partial<ProductConfiguration> = {}): ProductConfiguration => ({
+  id,
+  value_ids: valueIds,
+  stock: null,
+  is_active: 1,
+  ...extra,
+});
+
+describe('canonicalValueIds / configurationKey / indexConfigurations', () => {
+  it('la identidad de la tupla es el conjunto ordenado de value_ids', () => {
+    expect(canonicalValueIds(['s', 'algodon'])).toEqual(['algodon', 's']);
+    expect(configurationKey(['s', 'algodon'])).toBe(configurationKey(['algodon', 's']));
+    expect(configurationKey(['algodon', 's'])).not.toBe(configurationKey(['algodon', 'm']));
+  });
+
+  it('ignora ids vacíos/repetidos al indexar y no lanza con basura', () => {
+    const idx = indexConfigurations([
+      mkCfg('c1', ['algodon', 's']),
+      mkCfg('c2', ['s', 'algodon'], { is_active: 0 }),
+      null as unknown as ProductConfiguration,
+    ]);
+    expect(idx.get(configurationKey(['algodon', 's']))?.id).toBe('c2');
+    expect(indexConfigurations(undefined).size).toBe(0);
+  });
+});
+
+describe('enumerateValueTuples (filas del cartesiano)', () => {
+  it('enumera el producto cartesiano con etiquetas legibles', () => {
+    const { tuples, truncated } = enumerateValueTuples(VALUES_2X2);
+    expect(truncated).toBe(false);
+    expect(tuples).toHaveLength(4);
+    expect(tuples.map((row) => row.key)).toEqual([
+      configurationKey(['algodon', 's']),
+      configurationKey(['algodon', 'm']),
+      configurationKey(['lino', 's']),
+      configurationKey(['lino', 'm']),
+    ]);
+    expect(tuples[0].labels).toEqual(['Material: Algodón', 'Talle: S']);
+  });
+
+  it('sin valores devuelve lista vacía', () => {
+    expect(enumerateValueTuples([])).toEqual({ tuples: [], truncated: false });
+  });
+});
+
+describe('configurationStatus', () => {
+  it('inactiva gana, stock 0 = sin stock, stock null = activa (sin control)', () => {
+    expect(configurationStatus({ is_active: 0, stock: 5 })).toBe('inactive');
+    expect(configurationStatus({ is_active: 1, stock: 0 })).toBe('sold_out');
+    expect(configurationStatus({ is_active: 1, stock: null })).toBe('active');
+    expect(configurationStatus({ is_active: 1, stock: 7 })).toBe('active');
+  });
+});
+
+describe('parseStockInput (input de stock por fila)', () => {
+  it('vacío = null (sin control)', () => {
+    expect(parseStockInput('')).toEqual({ ok: true, stock: null });
+    expect(parseStockInput('  ')).toEqual({ ok: true, stock: null });
+    expect(parseStockInput(null)).toEqual({ ok: true, stock: null });
+  });
+
+  it('entero ≥ 0 vale, incluido 0', () => {
+    expect(parseStockInput('0')).toEqual({ ok: true, stock: 0 });
+    expect(parseStockInput('12')).toEqual({ ok: true, stock: 12 });
+    expect(parseStockInput(12)).toEqual({ ok: true, stock: 12 });
+  });
+
+  it('rechaza negativos, fracciones y texto', () => {
+    expect(parseStockInput('-1').ok).toBe(false);
+    expect(parseStockInput('1.5').ok).toBe(false);
+    expect(parseStockInput('abc').ok).toBe(false);
+    expect(parseStockInput(undefined).ok).toBe(true); // undefined = vacío
+  });
+});
+
+describe('getConfigurationCoverage (activas vs cartesiano)', () => {
+  it('sin configs usa la cobertura vieja por allowlists como fallback', () => {
+    const cov = getConfigurationCoverage(TIER_OK, VALUES_2X2, []);
+    expect(cov).toMatchObject({ source: 'legacy', total: 4, active: 4, missing: 0 });
+  });
+
+  it('el fallback legacy respeta las allowlists viejas', () => {
+    const deps = [
+      { parent_module_id: 'm-mat', parent_value_id: 'algodon', child_module_id: 'm-talle', child_value_id: 's' },
+    ];
+    const cov = getConfigurationCoverage(TIER_OK, VALUES_2X2, [], deps);
+    expect(cov).toMatchObject({ source: 'legacy', total: 4, ok: 3, active: 3, missing: 1 });
+  });
+
+  it('cuenta solo las declaradas ACTIVAS contra el cartesiano', () => {
+    const configs = [
+      mkCfg('c1', ['algodon', 's']),
+      mkCfg('c2', ['algodon', 'm'], { is_active: 0 }),
+      mkCfg('c3', ['lino', 's'], { stock: 0 }),
+    ];
+    const cov = getConfigurationCoverage(TIER_OK, VALUES_2X2, configs);
+    expect(cov).toMatchObject({
+      source: 'configurations',
+      total: 4,
+      declared: 3,
+      active: 2,
+      inactive: 1,
+      soldOut: 1,
+      ok: 2,
+      missing: 2,
+      hasValues: true,
+      hasTiers: true,
+    });
+    expect(cov.undeclared).toEqual(['Material: Algodón + Talle: M', 'Material: Lino + Talle: M']);
+  });
+
+  it('ignora filas declaradas que no pertenecen al cartesiano (valores desasignados)', () => {
+    const configs = [mkCfg('c1', ['algodon', 's']), mkCfg('ghost', ['algodon', 'xl'])];
+    const cov = getConfigurationCoverage(TIER_OK, VALUES_2X2, configs);
+    expect(cov).toMatchObject({ total: 4, declared: 1, active: 1, missing: 3 });
+  });
+
+  it('un producto sin valores o sin volúmenes no computa cobertura', () => {
+    expect(getConfigurationCoverage([], VALUES_2X2, [mkCfg('c1', ['algodon', 's'])])).toMatchObject({
+      total: 4,
+      hasTiers: false,
+      active: 1,
+    });
+    expect(getConfigurationCoverage(TIER_OK, [], [])).toMatchObject({ hasValues: false, total: 0 });
   });
 });

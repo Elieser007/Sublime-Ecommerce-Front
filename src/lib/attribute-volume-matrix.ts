@@ -306,6 +306,206 @@ export function getCoverage(
   };
 }
 
+/**
+ * F1 C7 — combinaciones declaradas (mundo cerrado).
+ *
+ * Una `product_configuration` dice que esa tupla EXISTE y cuánto stock hay.
+ * La identidad de la tupla es el conjunto de `value_ids` (orden canónico:
+ * el backend la guarda ordenada por módulo). Todo lo que no está declarado
+ * no existe en la tienda.
+ */
+export interface ProductConfiguration {
+  id: string;
+  product_id?: string;
+  value_ids: string[];
+  /** `null` = sin control de cantidad (nunca se agota). */
+  stock: number | null;
+  is_active: number | boolean;
+  values?: Array<{ id: string; label: string; module_id?: string; module_name?: string }>;
+}
+
+/** Ids únicos y ordenados: la identidad canónica de una tupla. */
+export function canonicalValueIds(valueIds: unknown): string[] {
+  const list = Array.isArray(valueIds) ? valueIds : [];
+  return [...new Set(list.filter((id): id is string => typeof id === 'string' && id !== ''))].sort();
+}
+
+/** Clave de identidad de una tupla (misma combinación sin importar el orden). */
+export function configurationKey(valueIds: unknown): string {
+  return canonicalValueIds(valueIds).join('|');
+}
+
+/** Índice clave canónica → fila declarada (la última gana en duplicados). */
+export function indexConfigurations(
+  configs?: ProductConfiguration[] | null
+): Map<string, ProductConfiguration> {
+  const map = new Map<string, ProductConfiguration>();
+  for (const c of configs || []) {
+    if (!c || typeof c.id !== 'string') continue;
+    const key = configurationKey(c.value_ids);
+    if (!key) continue;
+    map.set(key, c);
+  }
+  return map;
+}
+
+/** Una combinación del producto cartesiano, lista para pintar una fila. */
+export interface ValueTuple {
+  /** Clave canónica: permite cruzarla con `indexConfigurations`. */
+  key: string;
+  value_ids: string[];
+  /** Etiquetas legibles "Módulo: Valor" en el orden de los módulos. */
+  labels: string[];
+}
+
+/**
+ * Enumera el producto cartesiano de los valores asignados al producto: cada
+ * elemento es una combinación declarable. Tope defensivo para no explotar el
+ * render de un producto absurdo (mismo tope que la cobertura).
+ */
+export function enumerateValueTuples(
+  values: AssignedValue[],
+  maxTuples = COVERAGE_MAX_TUPLES
+): { tuples: ValueTuple[]; truncated: boolean } {
+  const groups = coverageGroups(values);
+  const tuples: ValueTuple[] = [];
+  const limit = Number.isFinite(maxTuples) && maxTuples > 0 ? maxTuples : COVERAGE_MAX_TUPLES;
+  let truncated = false;
+  if (groups.length === 0) return { tuples, truncated };
+
+  const walk = (index: number, ids: string[], labels: string[]): void => {
+    if (truncated) return;
+    if (index === groups.length) {
+      if (tuples.length >= limit) {
+        truncated = true;
+        return;
+      }
+      tuples.push({ key: configurationKey(ids), value_ids: [...ids], labels: [...labels] });
+      return;
+    }
+    const group = groups[index];
+    for (const value of group.values) {
+      ids.push(String(value.id));
+      labels.push(tupleLabel(group, value));
+      walk(index + 1, ids, labels);
+      labels.pop();
+      ids.pop();
+      if (truncated) return;
+    }
+  };
+  walk(0, [], []);
+  return { tuples, truncated };
+}
+
+/** Estado que ve el admin/tienda para una combinación declarada. */
+export type ConfigurationStatus = 'active' | 'sold_out' | 'inactive';
+
+/**
+ * Estado visual: desactivada gana; `stock === 0` es "sin stock" (declarada
+ * pero no vendible); `stock === null` es activa sin control de cantidad.
+ */
+export function configurationStatus(
+  config: Pick<ProductConfiguration, 'is_active' | 'stock'>
+): ConfigurationStatus {
+  if (!config || !(config.is_active === 1 || config.is_active === true)) return 'inactive';
+  if (config.stock !== null && Number(config.stock) === 0) return 'sold_out';
+  return 'active';
+}
+
+/**
+ * Stock tipeado por el admin: vacío = `null` (sin control), entero ≥ 0 = tope.
+ * Devuelve `ok:false` sin lanzar ante basura, para que la UI avise y repinte.
+ */
+export function parseStockInput(
+  raw: unknown
+): { ok: true; stock: number | null } | { ok: false; stock: null; error: string } {
+  const invalid = { ok: false as const, stock: null, error: 'Stock inválido: usá un entero ≥ 0 o dejalo vacío (sin control).' };
+  if (raw === null || raw === undefined) return { ok: true, stock: null };
+  const text = String(raw).trim();
+  if (text === '') return { ok: true, stock: null };
+  if (!/^\d+$/.test(text)) return invalid;
+  const n = Number(text);
+  if (!Number.isSafeInteger(n) || n < 0) return invalid;
+  return { ok: true, stock: n };
+}
+
+/** Cobertura del mundo cerrado: combinaciones declaradas ACTIVAS vs cartesiano. */
+export interface ConfigurationCoverage extends Coverage {
+  /** `configurations` = cuenta filas declaradas; `legacy` = fallback por
+   *  allowlists para productos viejos que todavía no tienen ninguna fila. */
+  source: 'configurations' | 'legacy';
+  /** Combinaciones del cartesiano con fila declarada (activa o no). */
+  declared: number;
+  /** Declaradas y activas: lo que la tienda puede ofrecer. */
+  active: number;
+  /** Declaradas pero desactivadas por el admin. */
+  inactive: number;
+  /** Activas con `stock === 0`: declaradas pero no vendibles. */
+  soldOut: number;
+}
+
+/**
+ * Cobertura real de F1: `active` (declaradas y activas) contra el producto
+ * cartesiano de valores asignados. Si el producto todavía no tiene ninguna
+ * combinación declarada (datos viejos), cae a la cobertura vieja por
+ * allowlists (`getCoverage`) y lo informa con `source: 'legacy'`.
+ */
+export function getConfigurationCoverage(
+  tiers: VolumeTier[],
+  values: AssignedValue[],
+  configs: ProductConfiguration[] | null | undefined,
+  dependencies: CoverageDependency[] = []
+): ConfigurationCoverage {
+  const list = (configs || []).filter((c) => !!c);
+  if (list.length === 0) {
+    const legacy = getCoverage(tiers, values, dependencies);
+    return {
+      ...legacy,
+      source: 'legacy',
+      declared: legacy.ok,
+      active: legacy.ok,
+      inactive: 0,
+      soldOut: 0,
+    };
+  }
+
+  const index = indexConfigurations(list);
+  const { tuples, truncated } = enumerateValueTuples(values);
+  const undeclared: string[] = [];
+  let declared = 0;
+  let active = 0;
+  let soldOut = 0;
+
+  for (const tuple of tuples) {
+    const row = index.get(tuple.key);
+    if (row) {
+      declared++;
+      if (configurationStatus(row) !== 'inactive') {
+        active++;
+        if (configurationStatus(row) === 'sold_out') soldOut++;
+      }
+    }
+    if (!row || configurationStatus(row) === 'inactive') {
+      if (undeclared.length < COVERAGE_MAX_UNDECLARED) undeclared.push(tuple.labels.join(' + '));
+    }
+  }
+
+  return {
+    total: tuples.length,
+    ok: active,
+    missing: tuples.length - active,
+    hasTiers: activeTiers(tiers).length > 0,
+    hasValues: tuples.length > 0,
+    undeclared,
+    truncated,
+    source: 'configurations',
+    declared,
+    active,
+    inactive: declared - active,
+    soldOut,
+  };
+}
+
 export function validateNewVolume(qty: unknown, price: unknown): string | null {
   const q = Number(qty);
   const p = Number(price);

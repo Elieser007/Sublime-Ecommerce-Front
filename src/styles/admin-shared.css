@@ -1012,3 +1012,119 @@ button.mx-dep.is-on {
   border-color: var(--tertiary) !important;
   box-shadow: 0 0 0 1px var(--tertiary);
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   F1 C7 — COMBINACIONES DECLARADAS (mundo cerrado) en /admin/matriz
+   La tabla se inyecta vía innerHTML: reglas globales, no scoped.
+   ═══════════════════════════════════════════════════════════════ */
+.mx-configs {
+  margin-top: 16px;
+  background: var(--surface-dim);
+  border: 1px solid rgba(62, 72, 80, 0.3);
+  border-radius: 0px;
+  padding: 12px;
+}
+.mx-configs .mx-help {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--on-surface-variant);
+}
+.mx-configs .mx-help b {
+  color: var(--on-surface);
+}
+.mx-config-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+.mx-configs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.mx-configs-table thead th {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--on-surface-variant);
+  background: rgba(31, 31, 31, 0.5);
+  white-space: nowrap;
+}
+.mx-configs-table th,
+.mx-configs-table td {
+  border-bottom: 1px solid rgba(62, 72, 80, 0.25);
+  padding: 8px;
+  text-align: left;
+  vertical-align: middle;
+}
+.mx-configs-table tbody th {
+  font-weight: 600;
+  color: var(--on-surface);
+}
+.mx-configs-table input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.mx-configs-table .form-input--sm {
+  width: 100px;
+}
+.mx-cfg-row.is-undeclared th {
+  color: var(--on-surface-variant);
+  font-weight: 500;
+}
+.mx-cfg-row--inactive {
+  opacity: 0.65;
+}
+.mx-cfg-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  border: 1px solid rgba(62, 72, 80, 0.4);
+  border-radius: 0px;
+  white-space: nowrap;
+  color: var(--on-surface-variant);
+  background: rgba(31, 31, 31, 0.4);
+}
+.mx-cfg-pill--active {
+  color: #4caf50;
+  border-color: rgba(76, 175, 80, 0.5);
+  background: rgba(76, 175, 80, 0.08);
+  font-weight: 600;
+}
+.mx-cfg-pill--sold_out {
+  color: var(--tertiary);
+  border-color: rgba(255, 193, 7, 0.5);
+  background: rgba(255, 193, 7, 0.08);
+  font-weight: 600;
+}
+.mx-cfg-pill--inactive {
+  color: var(--on-surface-variant);
+  border-style: dashed;
+}
+
+/* Editor viejo de exclusiones: legado plegado (C10 lo retira). */
+.mx-legacy {
+  margin-top: 16px;
+  border: 1px dashed rgba(62, 72, 80, 0.5);
+  border-radius: 0px;
+  padding: 8px 10px;
+}
+.mx-legacy > summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--on-surface-variant);
+}
+.mx-legacy[open] > summary {
+  color: var(--on-surface);
+  margin-bottom: 8px;
+}
+.mx-legacy-inline {
+  margin-top: 10px;
+}
