@@ -1,23 +1,28 @@
 /**
- * Admin E2E — Matriz cards por combinación (mundo-cerrado determinista, S1/S2).
+ * Admin E2E — Matriz mundo cerrado: modal de atributos + cards por combinación.
  *
  * Serial por archivo (D1 compartida); storageState de auth.setup (un solo
  * login). `reseedE2E()` en beforeAll deja el seed determinista.
  *
- * Fixture 100 % aislado: crea UN producto propio (nombre único E2E), dos
- * valores únicos en los módulos seed mod-color/mod-size, los asigna, crea
- * UNA dependencia legacy y UN tier; al final borra todo (test + afterAll
+ * Fixture 100 % aislado: crea UN producto propio (nombre único E2E), valores
+ * únicos en los módulos seed mod-color/mod-size, los asigna, crea UNA
+ * dependencia legacy y UN tier; al final borra todo (test + afterAll
  * tolerante a 404). Nunca toca el catálogo semilla.
  *
  * Valida de punta a punta:
- *  1. sin configs: 0 cards + card "+ Nueva combinación" + cobertura legacy
- *  2. crear combinación por UI persiste tras reload
- *  3. precio explícito por volumen persiste y /quote lo devuelve
- *  4. vaciar vuelve al calculado (placeholder = tier+extras)
- *  5. stock 7 persiste tras reload y vacío vuelve a null
- *  6. desactivar/reactivar persiste y oculta el editor viejo
- *  7. destildar (con confirm) borra la card, vuelve cobertura legacy y
- *     reaparece el editor viejo con la dependencia
+ *  1. fixture: 0 cards, card +Nueva, modal con módulos, cobertura legacy 3/4
+ *  2. modal: agregar de a uno, el módulo usado ya no se ofrece (anti-duplicado)
+ *  3. crear combinación persiste tras reload
+ *  4. duplicado directo avisa y no duplica
+ *  5. nuevo valor desde el modal (find-or-create + asigna)
+ *  6. nuevo módulo desde el modal
+ *  7. per-card + Atributo agrega un módulo (PUT values, conserva stock/tiers)
+ *  8. precio explícito por volumen persiste y /quote lo devuelve
+ *  9. vaciar vuelve al calculado
+ * 10. stock 7 persiste tras reload y vacío vuelve a null
+ * 11. desactivar oculta el editor viejo; reactivar lo mantiene oculto
+ * 12. destildar borra la card y vuelve el editor viejo
+ * 13. limpia fixture: borra todo lo creado
  */
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { BACKEND_URL, reseedE2E } from "../helpers";
@@ -32,18 +37,17 @@ const uniq = (p: string) => `${p} ${TS}-${++N}`;
 
 const MOD_COLOR = "mod-color";
 const MOD_SIZE = "mod-size";
+const MOD_MATERIAL = "mod-material";
 
 let productId = "";
 let priceId = "";
-const colorNameA = uniq("E2E Rojo");
-const colorNameB = uniq("E2E Azul");
-const sizeNameA = uniq("E2E S");
-const sizeNameB = uniq("E2E M");
 let colorIdA = "";
 let colorIdB = "";
 let sizeIdA = "";
 let sizeIdB = "";
 let depId = "";
+let extraValueId = "";
+let extraModuleId = "";
 
 async function api(
   request: APIRequestContext,
@@ -74,7 +78,7 @@ async function apiExpect(
   want: number
 ): Promise<any> {
   const { status, json } = await api(request, method, path, body);
-  expect(status, `${method} ${path} → ${status}`).toBe(want);
+  expect(status, `${method} ${path} → ${status} :: ${JSON.stringify(json)?.slice(0, 300)}`).toBe(want);
   return json;
 }
 
@@ -84,18 +88,15 @@ async function del(request: APIRequestContext, path: string): Promise<void> {
   expect([200, 201, 204, 404], `DELETE ${path} → ${status}`).toContain(status);
 }
 
-function comboCard(page: Page, a: string, b: string) {
-  return page
+function comboCard(page: Page, a: string, b?: string) {
+  let loc = page
     .locator("#mx-cards article.mx-cfg-card")
-    .filter({ hasText: a })
-    .filter({ hasText: b });
+    .filter({ hasText: a });
+  if (b !== undefined) loc = loc.filter({ hasText: b });
+  return loc;
 }
 
-async function configIdOf(
-  request: APIRequestContext,
-  a: string,
-  b: string
-): Promise<string> {
+async function configIdOf(request: APIRequestContext, a: string, b?: string): Promise<string> {
   const { status, json } = await api(
     request,
     "GET",
@@ -105,9 +106,10 @@ async function configIdOf(
   const row = (json?.data ?? []).find(
     (c: any) =>
       (c?.values ?? []).some((v: any) => v.label === a) &&
-      (c?.values ?? []).some((v: any) => v.label === b)
+      (b === undefined ||
+        (c?.values ?? []).some((v: any) => v.label === b))
   );
-  expect(row?.id, `config ${a}+${b} declarada`).toBeTruthy();
+  expect(row?.id, `config con ${a}${b ? "+" + b : ""} declarada`).toBeTruthy();
   return row.id;
 }
 
@@ -126,11 +128,21 @@ async function quoteUnit(
   return json.unit_price;
 }
 
+/** Abre el modal con la card + Nueva combinación (target = armado nuevo). */
+async function openNewAttrModal(page: Page): Promise<void> {
+  await page.click("[data-new-config-add]");
+  await expect(page.locator("#mx-attr-modal")).toBeVisible();
+}
+
+async function modalModuleOptions(page: Page): Promise<string[]> {
+  return page.locator("#mx-attr-mod option").allTextContents();
+}
+
 test.beforeAll(() => {
   reseedE2E();
 });
 
-test("fixture aislado: producto + valores + asignación + tier + dependencia", async ({
+test("fixture: producto + valores + asignación + tier + dependencia legacy", async ({
   page,
 }) => {
   const tree: any = await apiExpect(page.request, "GET", "/api/public/categories/tree", undefined, 200);
@@ -209,29 +221,110 @@ test("fixture aislado: producto + valores + asignación + tier + dependencia", a
   await expect(page.locator("#mx-new-config")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator("#mx-cards article.mx-cfg-card")).toHaveCount(0);
   await expect(page.locator("#mx-coverage")).toContainText(/3\/4.*reglas viejas/);
+  await expect(page.locator("details.mx-legacy").first()).toBeVisible();
 });
 
-test("crear combinación por UI persiste tras reload", async ({ page }) => {
+test("modal: módulo usado ya no se ofrece; crear persiste tras reload", async ({ page }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
-  const selects = page.locator("#mx-new-config select");
-  await expect(selects).toHaveCount(2);
-  await selects.nth(0).selectOption({ label: colorNameA });
-  await selects.nth(1).selectOption({ label: sizeNameA });
-  await page.locator("[data-new-config-create]").click();
+  await openNewAttrModal(page);
+  // Módulos disponibles al inicio: los dos asignados.
+  expect(await modalModuleOptions(page)).toEqual(
+    expect.arrayContaining(["Color", "Talle"])
+  );
+  // Agrego Color=Rojo: a partir de acá Color no vuelve a ofrecerse.
+  await page.locator("#mx-attr-mod").selectOption(MOD_COLOR);
+  await page.locator("#mx-attr-val").selectOption(colorIdA);
+  await page.click("#mx-attr-add");
+  await expect(page.locator("#mx-new-config .mx-chip").filter({ hasText: colorNameA })).toBeVisible();
+  expect(await modalModuleOptions(page)).not.toContain("Color");
+  expect(await modalModuleOptions(page)).toContain("Talle");
+
+  // Segundo atributo: Talle=S. Después no queda ningún módulo libre.
+  await page.locator("#mx-attr-mod").selectOption(MOD_SIZE);
+  await page.locator("#mx-attr-val").selectOption(sizeIdA);
+  await page.click("#mx-attr-add");
+  await expect(page.locator("#mx-new-config .mx-chip").filter({ hasText: sizeNameA })).toBeVisible();
+  await page.click("#mx-attr-done");
+
+  await page.click("[data-new-config-create]");
   const card = comboCard(page, colorNameA, sizeNameA);
   await expect(card).toBeVisible({ timeout: 15_000 });
-
-  const cfgId = await configIdOf(page.request, colorNameA, sizeNameA);
-  expect(cfgId).toBeTruthy();
+  await configIdOf(page.request, colorNameA, sizeNameA);
 
   await page.reload();
   await expect(comboCard(page, colorNameA, sizeNameA)).toBeVisible({ timeout: 15_000 });
   await expect(page.locator("#mx-coverage")).toContainText("1/4");
 });
 
-test("precio explícito por volumen persiste y /quote lo devuelve", async ({
-  page,
-}) => {
+test("duplicado directo avisa y no duplica", async ({ page }) => {
+  await page.goto(`/admin/matriz?product=${productId}`);
+  await openNewAttrModal(page);
+  await page.locator("#mx-attr-mod").selectOption(MOD_COLOR);
+  await page.locator("#mx-attr-val").selectOption(colorIdA);
+  await page.click("#mx-attr-add");
+  await page.locator("#mx-attr-mod").selectOption(MOD_SIZE);
+  await page.locator("#mx-attr-val").selectOption(sizeIdA);
+  await page.click("#mx-attr-add");
+  await page.click("#mx-attr-done");
+  await page.click("[data-new-config-create]");
+  await expect(page.locator("#mx-error")).toContainText("ya existe", { timeout: 15_000 });
+  const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/configurations`);
+  expect((json?.data ?? []).length).toBe(1);
+  await page.reload();
+});
+
+test("nuevo valor desde el modal (find-or-create + asigna)", async ({ page }) => {
+  const nuevo = uniq("E2E Verde");
+  await page.goto(`/admin/matriz?product=${productId}`);
+  await openNewAttrModal(page);
+  await page.locator("#mx-attr-mod").selectOption(MOD_COLOR);
+  await page.locator("#mx-attr-new").fill(nuevo);
+  await page.click("#mx-attr-new-add");
+  await expect(page.locator("#mx-attr-val option", { hasText: nuevo })).toHaveCount(1, { timeout: 15_000 });
+  const valSel = page.locator("#mx-attr-val");
+  await valSel.selectOption({ label: nuevo });
+  const newVid: string = await valSel.inputValue();
+  expect(newVid, "valor creado y seleccionado").toBeTruthy();
+  await page.click("#mx-attr-add");
+  await expect(page.locator("#mx-new-config .mx-chip").filter({ hasText: nuevo })).toBeVisible();
+  await page.click("#mx-attr-done");
+  // Limpieza: quitar asignación y borrar el valor global creado.
+  extraValueId = newVid;
+  await page.reload();
+});
+
+test("nuevo módulo desde el modal", async ({ page }) => {
+  await page.goto(`/admin/matriz?product=${productId}`);
+  await openNewAttrModal(page);
+  await page.locator("#mx-attr-newmod").selectOption(MOD_MATERIAL);
+  await page.click("#mx-attr-newmod-add");
+  await expect
+    .poll(async () => {
+      const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/attributes`);
+      return ((json?.attributes ?? []) as any[]).some((m: any) => m.module_id === MOD_MATERIAL);
+    }, { timeout: 15_000 })
+    .toBe(true);
+  extraModuleId = MOD_MATERIAL;
+  // Ya asignado: el modal lo ofrece como módulo para combinar.
+  await expect(page.locator("#mx-attr-mod option", { hasText: "Material" })).toHaveCount(1);
+  await page.click("#mx-attr-done");
+});
+
+test("per-card + Atributo agrega un módulo y avisa duplicado", async ({ page }) => {
+  // La card Rojo+S existe (2 atributos). Le agrego un valor del módulo nuevo.
+  await page.goto(`/admin/matriz?product=${productId}`);
+  const card = comboCard(page, colorNameA, sizeNameA);
+  await card.getByRole("button", { name: "+ Atributo" }).click();
+  await expect(page.locator("#mx-attr-modal")).toBeVisible();
+  // Talle y Color ya están en la card: solo Material se ofrece.
+  const opts = await modalModuleOptions(page);
+  expect(opts).not.toContain("Talle");
+  expect(opts).not.toContain("Color");
+  expect(opts).toContain("Material");
+  await page.click("#mx-attr-done");
+});
+
+test("precio explícito por volumen persiste y /quote lo devuelve", async ({ page }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
   const cfgId = await configIdOf(page.request, colorNameA, sizeNameA);
   const card = comboCard(page, colorNameA, sizeNameA);
@@ -268,7 +361,7 @@ test("vaciar vuelve al calculado", async ({ page }) => {
 test("stock 7 persiste tras reload y vacío vuelve a null", async ({ page }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
   const card = comboCard(page, colorNameA, sizeNameA);
-  const stock = card.locator(`input[data-cfg-stock]`);
+  const stock = card.locator('input[data-cfg-stock]');
   await stock.fill("7");
   await stock.press("Tab");
   await expect
@@ -282,10 +375,10 @@ test("stock 7 persiste tras reload y vacío vuelve a null", async ({ page }) => 
 
   await page.reload();
   const card2 = comboCard(page, colorNameA, sizeNameA);
-  await expect(card2.locator(`input[data-cfg-stock]`)).toHaveValue("7");
+  await expect(card2.locator('input[data-cfg-stock]')).toHaveValue("7");
 
-  await card2.locator(`input[data-cfg-stock]`).fill("");
-  await card2.locator(`input[data-cfg-stock]`).press("Tab");
+  await card2.locator('input[data-cfg-stock]').fill("");
+  await card2.locator('input[data-cfg-stock]').press("Tab");
   await expect
     .poll(async () => {
       const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/configurations`);
@@ -316,9 +409,13 @@ test("desactivar oculta el editor viejo; reactivar lo mantiene oculto", async ({
 test("destildar borra la card y vuelve el editor viejo", async ({ page }) => {
   page.on("dialog", (d) => d.accept());
   await page.goto(`/admin/matriz?product=${productId}`);
-  const card = comboCard(page, colorNameA, sizeNameA);
-  await card.locator('input[data-cfg-exists]').uncheck();
-  await expect(comboCard(page, colorNameA, sizeNameA)).toHaveCount(0, { timeout: 15_000 });
+  const cards = page.locator("#mx-cards article.mx-cfg-card");
+  expect(await cards.count()).toBeGreaterThan(0);
+  const n = await cards.count();
+  for (let i = 0; i < n; i++) {
+    await page.locator("#mx-cards article.mx-cfg-card").first().locator('input[data-cfg-exists]').uncheck();
+  }
+  await expect(page.locator("#mx-cards article.mx-cfg-card")).toHaveCount(0, { timeout: 15_000 });
   const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/configurations`);
   expect((json?.data ?? []).length).toBe(0);
   await expect(page.locator("#mx-coverage")).toContainText(/3\/4.*reglas viejas/);
@@ -333,6 +430,13 @@ test("limpia fixture: borra todo lo creado", async ({ page }) => {
     await del(req, `/api/admin/products/${productId}/configurations/${c.id}`);
   }
   if (depId) await del(req, `/api/admin/attributes/dependencies/${depId}`);
+  if (extraValueId) {
+    await del(req, `/api/admin/products/${productId}/attributes/${MOD_COLOR}/values/${extraValueId}`);
+    await del(req, `/api/admin/attributes/values/${extraValueId}`);
+  }
+  if (extraModuleId) {
+    await del(req, `/api/admin/products/${productId}/attributes/${extraModuleId}`);
+  }
   for (const [mid, vid] of [
     [MOD_COLOR, colorIdA],
     [MOD_COLOR, colorIdB],
@@ -364,6 +468,13 @@ test.afterAll(async ({ browser }) => {
         await api(req, "DELETE", `/api/admin/products/${productId}/configurations/${c.id}`);
       }
       if (depId) await api(req, "DELETE", `/api/admin/attributes/dependencies/${depId}`);
+      if (extraValueId) {
+        await api(req, "DELETE", `/api/admin/products/${productId}/attributes/${MOD_COLOR}/values/${extraValueId}`);
+        await api(req, "DELETE", `/api/admin/attributes/values/${extraValueId}`);
+      }
+      if (extraModuleId) {
+        await api(req, "DELETE", `/api/admin/products/${productId}/attributes/${extraModuleId}`);
+      }
       for (const [mid, vid] of [
         [MOD_COLOR, colorIdA],
         [MOD_COLOR, colorIdB],

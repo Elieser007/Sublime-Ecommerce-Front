@@ -482,6 +482,14 @@ describe('configurationLabels / configurationTitle / configurationCards', () => 
     expect(configurationTitle(['ghost', 'algodon'], VALUES_2X2)).toBe('Material: Algodón + ghost');
   });
 
+  it('oculta combinaciones con valores desasignados (no se pueden vender)', () => {
+    const cards = configurationCards(
+      [mkCfg('c1', ['algodon', 'm']), mkCfg('c2', ['algodon', 'fantasma'])],
+      VALUES_2X2
+    );
+    expect(cards.map((c) => c.config.id)).toEqual(['c1']);
+  });
+
   it('arma una card por combinación declarada, ordenadas por título', () => {
     const cards = configurationCards(
       [mkCfg('c2', ['lino', 's']), mkCfg('c1', ['algodon', 'm'], { is_active: 0 })],

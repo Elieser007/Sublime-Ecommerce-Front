@@ -662,10 +662,14 @@ export function configurationCards(
   configs: ProductConfiguration[] | null | undefined,
   values: AssignedValue[]
 ): ConfigurationCardModel[] {
+  const known = new Set((values || []).map((v) => String(v.id)));
   const rows = (configs || [])
     .filter((config): config is ProductConfiguration => !!config && typeof config.id === 'string')
     .map((config) => {
       const value_ids = canonicalValueIds(config.value_ids);
+      // Sin basura: una combinación con valores desasignados no se puede vender
+      // (la tienda solo ofrece valores asignados), así que no se muestra.
+      if (!value_ids.every((id) => known.has(String(id)))) return null;
       const labels = configurationLabels(value_ids, values);
       return {
         config,
@@ -674,7 +678,8 @@ export function configurationCards(
         title: labels.join(' + '),
         status: configurationStatus(config),
       };
-    });
+    })
+    .filter((row): row is ConfigurationCardModel => row !== null);
   return rows.sort((a, b) => a.title.localeCompare(b.title, 'es'));
 }
 

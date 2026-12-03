@@ -43,28 +43,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     <p class="form-error" id="mx-error" role="alert"></p>
 
     <div class="mx-layout">
-      <aside class="mx-side" aria-label="Atributos y volúmenes">
-        <div class="mx-tabs" role="tablist" aria-label="Lateral">
-          <button type="button" class="mx-tab" role="tab" id="mx-tab-attr" aria-selected="true" aria-controls="mx-pane-attr" tabindex="0">Atributos</button>
-          <button type="button" class="mx-tab" role="tab" id="mx-tab-vol" aria-selected="false" aria-controls="mx-pane-vol" tabindex="-1">Volumen</button>
-        </div>
-        <div class="mx-pane" id="mx-pane-attr" role="tabpanel" aria-labelledby="mx-tab-attr">
-          <section aria-label="Módulos asignados">
-            <h2 class="label-sm">Módulos asignados</h2>
-            <p class="sub" style="font-size:12px">Un módulo agrupa opciones: ej. Material → Algodón, Poliéster. Los precios se editan en las cards de combinación, no por valor suelto.</p>
-            <div class="form-row" style="margin-bottom:8px">
-              <select id="mx-add-module" class="form-select body-md" aria-label="Agregar módulo">
-                <option value="">+ Agregar módulo</option>
-              </select>
-            </div>
-            <div id="mx-modules"><p class="attr-empty-state">Elegí un producto.</p></div>
-            <div id="mx-picker" hidden>
-              <div class="form-row">
-                <select id="mx-picker-value" class="form-select body-md" aria-label="Valor a agregar"></select>
-                <button type="button" class="btn btn--primary btn--sm" id="mx-picker-add">Agregar</button>
-              </div>
-            </div>
-          </section>
+      <aside class="mx-side" aria-label="Volúmenes">
           <details class="mx-legacy" id="mx-legacy-deps">
             <summary>Legado · Dependencias (limitantes)</summary>
             <section aria-label="Dependencias" style="margin-top:8px">
@@ -77,8 +56,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             </section>
           </details>
           <div id="mx-legacy-values" hidden></div>
-        </div>
-        <div class="mx-pane" id="mx-pane-vol" role="tabpanel" aria-labelledby="mx-tab-vol" hidden>
           <section aria-label="Volúmenes">
             <h2 class="label-sm">Volumen · precio base por cantidad</h2>
             <p class="sub" style="font-size:12px">Escalones de cantidad: desde esa cantidad rige el <b>precio base unitario</b> — reemplaza el precio base del producto (ej. 6u → ₲225.000 c/u). Los extras de cada valor se suman encima. El precio final de cada combinación se ajusta en su card.</p>
@@ -90,7 +67,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             </div>
             <p class="sub" style="font-size:12px">Editá el precio base de cada escalón acá (se guarda solo). Acá también se agregan o quitan cantidades.</p>
           </section>
-        </div>
       </aside>
       <div class="mx-main">
         <div class="mx-cover">
@@ -100,7 +76,16 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           <button type="button" class="btn btn--secondary btn--sm" id="mx-cards-reload">Actualizar</button>
         </div>
         <p class="sub mx-help" id="mx-legend" style="font-size:12px"><b>Cada card es una combinación que existe</b> (ej. Material: Algodón + Talle: S). <b>Existe:</b> destildalo para borrarla (deja de estar en la tienda). <b>Desactivar</b> la pausa sin borrarla. <b>Stock</b> vacío = sin control de cantidad. En cada volumen, el <b>precio final</b> que escribas reemplaza el calculado; si lo dejás <b>vacío</b> se usa el calculado (precio base del volumen + extras de los valores). Todo se guarda al instante.</p>
-        <p class="sub mx-help" style="font-size:12px"><b>Crear:</b> usá la card <b>+ Nueva combinación</b> y elegí un valor de cada módulo asignado. Solo se puede comprar lo que tiene card.</p>
+        <p class="sub mx-help" style="font-size:12px"><b>Crear:</b> usá la card <b>+ Nueva combinación</b> y agregá atributos de a uno (uno o más por card, nunca dos del mismo módulo). Solo se puede comprar lo que tiene card.</p>
+        <dialog id="mx-attr-modal" aria-label="Agregar atributo a la combinación">
+          <h3>Agregar atributo</h3>
+          <label class="mx-new-field"><span class="label-sm">Módulo</span><select id="mx-attr-mod" class="form-select"></select></label>
+          <label class="mx-new-field"><span class="label-sm">Valor</span><select id="mx-attr-val" class="form-select" disabled><option value="">…</option></select></label>
+          <div class="mx-new-value-row"><input type="text" id="mx-attr-new" class="form-input form-input--sm" placeholder="+ Nuevo valor…" aria-label="Nombre del nuevo valor" /><button type="button" class="btn btn--secondary btn--sm" id="mx-attr-new-add">Crear y usar</button></div>
+          <details class="mx-new-mod"><summary>+ Nuevo módulo</summary><div class="mx-new-value-row"><select id="mx-attr-newmod" class="form-select" aria-label="Módulo nuevo para el producto"></select><button type="button" class="btn btn--secondary btn--sm" id="mx-attr-newmod-add">Agregar</button></div></details>
+          <p class="form-error" id="mx-attr-err"></p>
+          <div class="form-row"><button type="button" class="btn btn--primary btn--sm" id="mx-attr-add">Agregar a la combinación</button><button type="button" class="btn btn--secondary btn--sm" id="mx-attr-done">Listo</button></div>
+        </dialog>
         <div class="mx-grid" id="mx-cards"><p class="attr-empty-state">Elegí un producto para ver sus combinaciones.</p></div>
       </div>
     </div>
@@ -109,13 +94,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 
 <style>
   .mx-layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; margin-top: 16px; align-items: start; }
-  .mx-side { background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); padding: 0; position: sticky; top: 16px; }
-  .mx-tabs { display: flex; border-bottom: 1px solid rgba(62,72,80,.3); }
-  .mx-tab { flex: 1; background: none; border: none; color: var(--on-surface-variant); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 12px; cursor: pointer; }
-  .mx-tab[aria-selected="true"] { color: var(--primary); background: var(--primary-10); box-shadow: inset 0 -2px 0 var(--primary); }
-  .mx-pane { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
-  .mx-pane[hidden] { display: none; }
-  .mx-pane h2 { margin: 0 0 8px; color: var(--on-surface-variant); }
+  .mx-side { background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); padding: 16px; position: sticky; top: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .mx-side h2 { margin: 0 0 8px; color: var(--on-surface-variant); }
   .mx-cover { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); padding: 12px; }
   .mx-cover strong { color: var(--on-surface); font-size: 14px; }
   .mx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-top: 16px; }
@@ -172,7 +152,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   let allModules: any[] = [];
   let tiers: VolumeTier[] = [];
   let overrides: VolumeModifier[] = [];
-  let pickerModuleId = '';
   // F1 (S1): una card por combinación DECLARADA (`product_configuration`).
   // `configsAvailable` distingue "todavía no hay combinaciones" de
   // "endpoint no disponible".
@@ -268,7 +247,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       syncLegacyEditor();
       await loadConfigTiers();
       await loadOverrides();
-      renderModules();
+      renderDeps();
       renderVols();
       renderCards();
     } catch { err('Error cargando la matriz del producto.'); }
@@ -312,60 +291,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     }));
   }
 
-  function renderModules() {
-    const box = $('mx-modules');
-    if (!box) return;
-    const assigned = new Set(modules.map((m: any) => m.module_id));
-    const avail = allModules.filter((m: any) => !assigned.has(m.id));
-    const sel = $('mx-add-module') as HTMLSelectElement;
-    if (sel) {
-      sel.innerHTML = '<option value="">+ Agregar módulo</option>' +
-        avail.map((m: any) => `<option value="${escId(m.id)}">${esc(m.name)}</option>`).join('');
-    }
-    box.innerHTML = modules.length === 0
-      ? '<p class="attr-empty-state">Sin módulos asignados.</p>'
-      : modules.map((m: any) => `
-        <div class="attr-module-card" style="margin-bottom:8px">
-          <div class="attr-module-header">
-            <span class="attr-module-name">${esc(m.module_name)} <span class="badge badge--sm">${(m.values || []).length}</span></span>
-            <button type="button" class="btn btn--danger btn--sm" data-unassign="${escId(m.module_id)}">Quitar</button>
-          </div>
-          <div class="attr-values-list visible">
-            ${(m.values || []).map((v: any) => `
-              <div class="attr-value-row">
-                <span class="attr-value-label">${esc(v.label)}</span>
-                ${(Number(v.price_modifier) || 0) ? `<span class="attr-value-price" title="Extra global de ${esc(v.label)}: se suma en TODOS los volúmenes (valor heredado). Ponelo en 0 para sacarlo; los extras se cargan por volumen en cada card."><span class="sub" style="font-size:11px">+ extra global</span><input type="number" class="form-input form-input--sm" style="width:90px" value="${Number(v.price_modifier)}" data-mod="${escId(m.module_id)}:${escId(v.id)}" aria-label="Extra global de ${esc(v.label)}, se suma en todos los volúmenes" /></span>` : ''}
-                <button type="button" class="btn btn--danger btn--sm" data-delval="${escId(m.module_id)}:${escId(v.id)}" aria-label="Quitar valor ${esc(v.label)}">×</button>
-              </div>`).join('') || '<p class="attr-empty-state">Sin valores.</p>'}
-          </div>
-          <div class="form-row" style="margin-top:8px">
-            <button type="button" class="btn btn--secondary btn--sm" data-addval="${escId(m.module_id)}">+ Agregar variedad</button>
-          </div>
-        </div>`).join('');
-    box.querySelectorAll('[data-unassign]').forEach((b) => b.addEventListener('click', async () => {
-      const mid = (b as HTMLElement).dataset.unassign!;
-      if (!confirm('¿Quitar módulo del producto?')) return;
-      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}`, { method: 'DELETE', credentials: 'include' });
-      await loadAll();
-    }));
-    box.querySelectorAll('[data-delval]').forEach((b) => b.addEventListener('click', async () => {
-      const [mid, vid] = (b as HTMLElement).dataset.delval!.split(':');
-      if (!confirm('¿Quitar este valor del producto?')) return;
-      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, { method: 'DELETE', credentials: 'include' });
-      await loadAll();
-    }));
-    box.querySelectorAll('[data-addval]').forEach((b) => b.addEventListener('click', () => openPicker((b as HTMLElement).dataset.addval!)));
-    box.querySelectorAll('[data-mod]').forEach((inp) => inp.addEventListener('change', async () => {
-      const [mid, vid] = (inp as HTMLElement).dataset.mod!.split(':');
-      const val = parseInt((inp as HTMLInputElement).value, 10) || 0;
-      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ price_modifier: val }),
-      });
-      await loadAll();
-    }));
-    renderDeps();
-  }
 
   let allDeps: any[] = [];
   async function renderDeps() {
@@ -660,26 +585,138 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   }
 
   /** Card "+ Nueva combinación": un select por módulo asignado con valores. */
+  /** Card "+ Nueva combinación": acumula atributos (uno o más, nunca dos del
+   *  mismo módulo) y crea la card. Los valores/módulos nuevos se crean acá. */
+  let pendingValueIds: string[] = [];
+  function pendingModuleOf(valueId: string): string | null {
+    for (const m of modules) {
+      if (((m as any).values || []).some((v: any) => String(v.id) === String(valueId))) return String(m.module_id);
+    }
+    return null;
+  }
+  function pendingLabel(valueId: string): string {
+    for (const m of modules) {
+      const v = ((m as any).values || []).find((x: any) => String(x.id) === String(valueId));
+      if (v) return `${(m as any).module_name || m.module_id}: ${v.label}`;
+    }
+    return String(valueId);
+  }
   function newConfigCardHtml(): string {
     if (!productId) return '';
-    const withValues = modules.filter((m: any) => (m.values || []).length > 0);
-    if (withValues.length === 0) return '';
-    const missing = modules.length - withValues.length;
-    const selects = withValues.map((m: any) => `
-      <label class="mx-new-field">
-        <span class="label-sm">${esc(m.module_name)}</span>
-        <select class="form-select body-md" data-new-config-mod="${esc(String(m.module_id))}">
-          <option value="">Elegí ${esc(m.module_name)}…</option>
-          ${(m.values || []).map((v: any) => `<option value="${esc(String(v.id))}">${esc(v.label)}</option>`).join('')}
-        </select>
-      </label>`).join('');
+    const chips = pendingValueIds.map((vid) =>
+      `<span class="mx-chip">${esc(pendingLabel(vid))} <button type="button" data-pending-del="${esc(String(vid))}" aria-label="Quitar atributo">×</button></span>`
+    ).join('');
     return `<article class="mx-card mx-card--new" id="mx-new-config">
       <h3>+ Nueva combinación</h3>
-      <p class="sub" style="font-size:12px">Elegí un valor de cada módulo asignado. La card aparece con el precio calculado y después podés fijar el precio final de cada volumen.</p>
-      ${missing > 0 ? `<p class="sub mx-hint">Faltan valores en ${missing} módulo(s): asigná al menos uno en el lateral (Atributos) para poder crear combinaciones completas.</p>` : ''}
-      <div class="mx-new-fields">${selects}</div>
-      <button type="button" class="btn btn--primary btn--sm" data-new-config-create${missing > 0 ? ' disabled' : ''}>Crear combinación</button>
+      <p class="sub" style="font-size:12px">Agregá de a un atributo con <b>+ Agregar</b> (uno o más por card). La card aparece con el precio calculado y después podés fijar el precio final de cada volumen.</p>
+      <div class="mx-chips">${chips || '<span class="attr-empty-state">Sin atributos todavía.</span>'}</div>
+      <div class="form-row"><button type="button" class="btn btn--secondary btn--sm" data-new-config-add>＋ Agregar atributo</button><button type="button" class="btn btn--primary btn--sm" data-new-config-create>Crear combinación</button></div>
     </article>`;
+  }
+
+  /** Modal "Agregar atributo": suma de a UN valor por vez a la combinación
+   *  en armado (pending) o a una card existente (PUT values, misma fila:
+   *  conserva stock y precios). Nunca dos valores del mismo módulo: si el
+   *  módulo ya está, se avisa duplicado y no se agrega. */
+  let attrModalTarget: string | 'new' = 'new';
+  function attrModalEls() {
+    return {
+      dlg: $('mx-attr-modal') as HTMLDialogElement | null,
+      mod: $('mx-attr-mod') as HTMLSelectElement | null,
+      val: $('mx-attr-val') as HTMLSelectElement | null,
+      newName: $('mx-attr-new') as HTMLInputElement | null,
+      newMod: $('mx-attr-newmod') as HTMLSelectElement | null,
+      errBox: $('mx-attr-err'),
+    };
+  }
+  function attrModalError(msg: string) {
+    const e = $('mx-attr-err');
+    if (e) e.textContent = msg;
+  }
+  function attrTargetValueIds(): string[] {
+    if (attrModalTarget === 'new') return [...pendingValueIds];
+    const cfg = configs.find((c) => String(c.id) === String(attrModalTarget));
+    return cfg ? [...(cfg.value_ids || [])] : [];
+  }
+  function attrTargetModuleIds(): Set<string> {
+    const out = new Set<string>();
+    for (const vid of attrTargetValueIds()) {
+      const mid = pendingModuleOf(vid);
+      if (mid) out.add(mid);
+    }
+    return out;
+  }
+  function openAttrModal(target: string | 'new') {
+    attrModalTarget = target;
+    attrModalError('');
+    refreshAttrModalModules();
+    const { dlg } = attrModalEls();
+    if (!dlg) return;
+    if (typeof dlg.showModal === 'function' && !dlg.open) {
+      try { dlg.showModal(); } catch { dlg.setAttribute('open', ''); }
+    } else if (!dlg.open) {
+      dlg.setAttribute('open', '');
+    }
+  }
+  function closeAttrModal() {
+    const { dlg } = attrModalEls();
+    if (!dlg) return;
+    if (typeof dlg.close === 'function' && dlg.open) {
+      try { dlg.close(); } catch { dlg.removeAttribute('open'); }
+    } else {
+      dlg.removeAttribute('open');
+    }
+  }
+  function refreshAttrModalModules(keepMid?: string) {
+    const { mod, val, newMod } = attrModalEls();
+    const used = attrTargetModuleIds();
+    const free = modules.filter((m: any) => !used.has(String(m.module_id)));
+    if (mod) {
+      const cur = keepMid && free.some((m: any) => String(m.module_id) === String(keepMid)) ? String(keepMid) : '';
+      mod.innerHTML = '<option value="">Elegí módulo…</option>' +
+        free.map((m: any) => `<option value="${esc(String(m.module_id))}">${esc(m.module_name)}</option>`).join('');
+      mod.value = cur;
+    }
+    fillAttrModalValues(keepMid);
+    if (newMod) {
+      const assigned = new Set(modules.map((m: any) => String(m.module_id)));
+      const freeAll = allModules.filter((m: any) => !assigned.has(String(m.id)));
+      newMod.innerHTML = '<option value="">+ Nuevo módulo…</option>' +
+        freeAll.map((m: any) => `<option value="${escId(m.id)}">${esc(m.name)}</option>`).join('');
+    }
+  }
+  function fillAttrModalValues(preselectVid?: string) {
+    const { mod, val } = attrModalEls();
+    if (!mod || !val) return;
+    const m = modules.find((x: any) => String(x.module_id) === String(mod.value));
+    const vals = ((m as any)?.values || []) as any[];
+    val.innerHTML = '<option value="">Elegí valor…</option>' +
+      vals.map((v: any) => `<option value="${esc(String(v.id))}">${esc(v.label)}</option>`).join('');
+    val.disabled = vals.length === 0;
+    if (preselectVid) val.value = preselectVid;
+  }
+  async function attrModalEnsureValue(mid: string, label: string): Promise<string | null> {
+    // Si ya existe globalmente (otra escritura igual), se asigna sin duplicar.
+    const known = await depValues(mid);
+    const found = (known || []).find((v: any) => String(v.label || '').toLowerCase() === label.toLowerCase());
+    let vid = found ? String(found.id) : '';
+    if (!vid) {
+      const raw = label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `valor-${Date.now()}`;
+      const cr = await fetch(`${API_URL}/api/admin/attributes/values`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ module_id: mid, label, raw_value: raw }),
+      });
+      if (!cr.ok) return null;
+      const cj = await cr.json().catch(() => ({} as any));
+      vid = String(cj?.data?.id ?? cj?.id ?? '');
+      if (!vid) return null;
+    }
+    const ar = await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+      body: JSON.stringify({ value_id: vid, price_modifier: 0 }),
+    });
+    if (!ar.ok && ar.status !== 409) return null;
+    return vid;
   }
 
   /** Una card por combinación declarada (el mundo determinista, S1). */
@@ -715,6 +752,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         <div class="mx-card-actions">
           <label class="mx-exists"><input type="checkbox" checked data-cfg-exists="${esc(id)}" aria-label="Existe: ${esc(card.title)}" /> Existe</label>
           <button type="button" class="btn btn--secondary btn--sm" data-cfg-toggle="${esc(id)}">${inactive ? 'Activar' : 'Desactivar'}</button>
+          <button type="button" class="btn btn--secondary btn--sm" data-cfg-addattr="${esc(id)}" title="Agregar otro módulo a esta combinación">+ Atributo</button>
           <label class="mx-stock"><span class="label-sm">Stock</span><input type="number" min="0" step="1" class="form-input form-input--sm" value="${esc(stock)}" placeholder="sin control" data-cfg-stock="${esc(id)}" title="Unidades disponibles. Vacío = sin control de cantidad (nunca se agota)." aria-label="Stock de ${esc(card.title)}" /></label>
         </div>
         ${tierRowsHtml(card)}
@@ -808,13 +846,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     const create = grid.querySelector('[data-new-config-create]');
     create?.addEventListener('click', async () => {
       err('');
-      const sels = [...grid.querySelectorAll('[data-new-config-mod]')] as HTMLSelectElement[];
-      if (sels.length === 0) return;
-      const valueIds: string[] = [];
-      for (const sel of sels) {
-        if (!sel.value) { err('Elegí un valor en cada módulo.'); return; }
-        valueIds.push(sel.value);
-      }
+      if (pendingValueIds.length === 0) { err('Agregá al menos un atributo a la combinación.'); return; }
+      const valueIds = [...pendingValueIds];
       const key = configurationKey(valueIds);
       if (configs.some((c) => configurationKey(c.value_ids) === key)) {
         err('Esa combinación ya existe: editá su card.');
@@ -829,9 +862,23 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         err((e as any)?.error || 'No se pudo crear la combinación.');
         return;
       }
+      pendingValueIds = [];
       await reloadConfigs();
       renderCards();
     });
+
+    grid.querySelector('[data-new-config-add]')?.addEventListener('click', () => openAttrModal('new'));
+
+    grid.querySelectorAll('[data-pending-del]').forEach((btn) => btn.addEventListener('click', () => {
+      const vid = (btn as HTMLElement).dataset.pendingDel!;
+      pendingValueIds = pendingValueIds.filter((id) => String(id) !== String(vid));
+      renderCards();
+    }));
+
+    grid.querySelectorAll('[data-cfg-addattr]').forEach((btn) => btn.addEventListener('click', () => {
+      openAttrModal((btn as HTMLElement).dataset.cfgAddattr!);
+    }));
+
 
     renderLegacyValues();
     paintCoverage();
@@ -873,35 +920,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     if (await loadConfigs()) renderCards();
   }
 
-  async function openPicker(moduleId: string) {
-    pickerModuleId = moduleId;
-    const pk = $('mx-picker');
-    const sel = $('mx-picker-value') as HTMLSelectElement;
-    if (!pk || !sel) return;
-    pk.hidden = false;
-    sel.innerHTML = '<option value="">Cargando…</option>';
-    const res = await fetch(`${API_URL}/api/admin/attributes/values?module_id=${moduleId}`, { credentials: 'include' });
-    const d = res.ok ? await res.json() : { data: [] };
-    const cur = (modules.find((m: any) => m.module_id === moduleId)?.values || []).map((v: any) => v.id);
-    const free = (d.data || []).filter((v: any) => !cur.includes(v.id));
-    sel.innerHTML = '<option value="">Elegí variedad…</option>' +
-      free.map((v: any) => `<option value="${escId(v.id)}">${esc(v.label)}</option>`).join('');
-    sel.focus();
-  }
 
-  function selectTab(which: 'attr' | 'vol') {
-    const ta = $('mx-tab-attr');
-    const tv = $('mx-tab-vol');
-    const pa = $('mx-pane-attr');
-    const pv = $('mx-pane-vol');
-    const isAttr = which === 'attr';
-    ta?.setAttribute('aria-selected', String(isAttr));
-    tv?.setAttribute('aria-selected', String(!isAttr));
-    ta?.setAttribute('tabindex', isAttr ? '0' : '-1');
-    tv?.setAttribute('tabindex', isAttr ? '-1' : '0');
-    if (pa) pa.hidden = !isAttr;
-    if (pv) pv.hidden = isAttr;
-  }
 
   function initMatriz() {
     productId = new URLSearchParams(location.search).get('product') || '';
@@ -912,16 +931,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     } else {
       loadAll();
     }
-    $('mx-add-module')?.addEventListener('change', async (e) => {
-      const mid = (e.target as HTMLSelectElement).value;
-      if (!mid || !productId) return;
-      await fetch(`${API_URL}/api/admin/products/${productId}/attributes`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ module_id: mid }),
-      });
-      (e.target as HTMLSelectElement).value = '';
-      await loadAll();
-    });
     $('mx-add-vol')?.addEventListener('click', async () => {
       const q = parseInt(($('mx-new-qty') as HTMLInputElement)?.value, 10);
       const p = parseInt(($('mx-new-price') as HTMLInputElement)?.value, 10);
@@ -937,21 +946,72 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ($('mx-new-price') as HTMLInputElement).value = '';
       await loadAll();
     });
-    $('mx-picker-add')?.addEventListener('click', async () => {
-      const vid = ($('mx-picker-value') as HTMLSelectElement)?.value;
-      if (!vid || !pickerModuleId) return;
-      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${pickerModuleId}/values`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ value_id: vid, price_modifier: 0 }),
-      });
-      ($('mx-picker') as HTMLElement).hidden = true;
-      selectTab('vol');
-      await loadAll();
-    });
     $('mx-cards-reload')?.addEventListener('click', async () => {
       await reloadConfigs();
       renderCards();
     });
+    ($('mx-attr-mod') as HTMLSelectElement | null)?.addEventListener('change', () => fillAttrModalValues());
+    $('mx-attr-new-add')?.addEventListener('click', async () => {
+      const modSel = $('mx-attr-mod') as HTMLSelectElement | null;
+      const nameIn = $('mx-attr-new') as HTMLInputElement | null;
+      const mid = modSel?.value || '';
+      const label = (nameIn?.value || '').trim();
+      if (!mid) { attrModalError('Elegí primero el módulo.'); return; }
+      if (!label) { attrModalError('Escribí el nombre del nuevo valor.'); return; }
+      attrModalError('');
+      const vid = await attrModalEnsureValue(mid, label);
+      if (!vid) { attrModalError('No se pudo crear el valor.'); return; }
+      await loadAll();
+      refreshAttrModalModules(mid);
+      fillAttrModalValues(vid);
+      if (nameIn) nameIn.value = '';
+    });
+    $('mx-attr-newmod-add')?.addEventListener('click', async () => {
+      const sel = $('mx-attr-newmod') as HTMLSelectElement | null;
+      const mid = sel?.value || '';
+      if (!mid || !productId) { attrModalError('Elegí un módulo para agregar.'); return; }
+      attrModalError('');
+      await fetch(`${API_URL}/api/admin/products/${productId}/attributes`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ module_id: mid }),
+      });
+      await loadAll();
+      refreshAttrModalModules(mid);
+    });
+    $('mx-attr-add')?.addEventListener('click', async () => {
+      const modSel = $('mx-attr-mod') as HTMLSelectElement | null;
+      const valSel = $('mx-attr-val') as HTMLSelectElement | null;
+      const mid = modSel?.value || '';
+      const vid = valSel?.value || '';
+      if (!mid || !vid) { attrModalError('Elegí módulo y valor.'); return; }
+      const modName = modules.find((m: any) => String(m.module_id) === String(mid))?.module_name || mid;
+      // Nunca dos del mismo módulo: se avisa y no se agrega.
+      const used = attrTargetModuleIds();
+      if (used.has(String(mid))) { attrModalError(`${modName} ya está en esta combinación (duplicado).`); return; }
+      const target = attrTargetValueIds();
+      if (target.some((id) => String(id) === String(vid))) { attrModalError('Ese valor ya está en esta combinación (duplicado).'); return; }
+      attrModalError('');
+      if (attrModalTarget === 'new') {
+        pendingValueIds = [...target, vid];
+        renderCards();
+        refreshAttrModalModules();
+        return;
+      }
+      const next = [...target, vid];
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${attrModalTarget}/values`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ value_ids: next }),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({} as any));
+        attrModalError((e as any)?.error || 'No se pudo agregar. ¿Ya existe esa combinación en otra card?');
+        return;
+      }
+      await reloadConfigs();
+      renderCards();
+      refreshAttrModalModules();
+    });
+    $('mx-attr-done')?.addEventListener('click', () => closeAttrModal());
     $('mx-dep-pmod')?.addEventListener('change', async (e) => {
       const mid = (e.target as HTMLSelectElement).value;
       const vs = $('mx-dep-pval') as HTMLSelectElement;
@@ -998,18 +1058,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     });
     $('mx-mx-rows')?.addEventListener('change', () => renderMatrix());
     $('mx-mx-cols')?.addEventListener('change', () => renderMatrix());
-    $('mx-tab-attr')?.addEventListener('click', () => selectTab('attr'));
-    $('mx-tab-vol')?.addEventListener('click', () => selectTab('vol'));
-    for (const [id, other] of [['mx-tab-attr', 'vol'] as const, ['mx-tab-vol', 'attr'] as const]) {
-      $(id)?.addEventListener('keydown', (e) => {
-        const k = (e as KeyboardEvent).key;
-        if (k === 'ArrowRight' || k === 'ArrowLeft') {
-          e.preventDefault();
-          selectTab(other);
-          $(other === 'vol' ? 'mx-tab-vol' : 'mx-tab-attr')?.focus();
-        }
-      });
-    }
   }
 
   if ((window as any).__mxInit) {

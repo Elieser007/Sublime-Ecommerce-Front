@@ -1202,3 +1202,35 @@ button.mx-dep.is-on {
 .mx-legacy-inline {
   margin-top: 10px;
 }
+
+/* Modal "Agregar atributo" (matriz): una característica por vez, sin duplicar módulo. */
+#mx-attr-modal {
+  background: var(--surface, #1a1a1a);
+  color: var(--on-surface, #e8e8e8);
+  border: 1px solid rgba(62, 72, 80, 0.5);
+  padding: 20px;
+  max-width: 420px;
+  width: calc(100vw - 48px);
+}
+#mx-attr-modal::backdrop { background: rgba(0, 0, 0, 0.6); }
+#mx-attr-modal h3 { margin: 0 0 12px; }
+#mx-attr-modal .mx-new-field { display: grid; gap: 4px; margin-bottom: 10px; }
+.mx-new-value-row { display: flex; gap: 8px; align-items: center; }
+.mx-new-value-row .form-input,
+.mx-new-value-row .form-select { flex: 1; min-width: 0; }
+.mx-new-mod { margin: 10px 0; }
+.mx-new-mod > summary { cursor: pointer; font-size: 12px; color: var(--on-surface-variant); }
+/* Chips de la combinación en armado. */
+.mx-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.mx-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 6px 4px 10px; border-radius: 999px;
+  border: 1px solid rgba(76, 175, 80, 0.5);
+  background: rgba(76, 175, 80, 0.08);
+  color: var(--on-surface); font-size: 12px;
+}
+.mx-chip button {
+  border: 1px solid rgba(62, 72, 80, 0.5); background: none;
+  color: var(--on-surface-variant); border-radius: 999px;
+  width: 20px; height: 20px; line-height: 1; cursor: pointer;
+}
