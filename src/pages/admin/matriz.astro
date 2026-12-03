@@ -596,11 +596,14 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       paintCoverage();
       return;
     }
-    grid.innerHTML = vals.map((v: any, i: number) => `
+    grid.innerHTML = vals.map((v: any, i: number) => {
+      const gm = Number(v.price_modifier) || 0;
+      const gmText = gm === 0 ? 'sin extra global' : `global +${fmt(gm)}`;
+      return `
       <article class="mx-card">
         <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
           <div><h3>${esc(v.module_name || '')}: ${esc(v.label)}</h3>
-          <p class="mono" title="Se suma al precio en todos los volúmenes. Se edita en el lateral (Atributos).">global ${fmt(Number(v.price_modifier) || 0)}</p></div>
+          <p class="mono" title="Extra que suma esta variedad en todos los volúmenes. Se edita en el lateral (Atributos).">${gmText}</p></div>
           <button type="button" class="btn btn--danger btn--sm" data-delvar="${escId(String(v.module_id))}:${escId(String(v.id))}" title="Quitar esta variedad del producto" aria-label="Quitar variedad ${esc(v.label)}">×</button>
         </div>
         ${at.map((t) => {
@@ -622,7 +625,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           return `${t.min_quantity}u <span class="mx-final">${fmt(unit)}</span>`;
         }).join(' · ')}</div>
         ${legacyBlock(String(v.module_id), String(v.id), String(v.label))}
-      </article>`).join('');
+      </article>`;
+    }).join('');
     grid.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', async () => {
       const [mid, vid] = (b as HTMLElement).dataset.delvar!.split(':');
       if (!confirm('¿Quitar esta variedad del producto?')) return;
