@@ -316,6 +316,40 @@ test("nuevo valor desde el modal (find-or-create + asigna)", async ({ page }) =>
   await page.reload();
 });
 
+test("valor global sin asignar se ofrece con + y se asigna al elegir", async ({ page }) => {
+  const label = uniq("E2E Global");
+  const raw = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  // Global SIN asignar al producto (directo a la API).
+  const g: any = await apiExpect(page.request, "POST", "/api/admin/attributes/values", {
+    module_id: MOD_COLOR, label, raw_value: raw,
+  }, 201);
+  const gid: string = g?.data?.id ?? g?.id;
+  expect(gid, "valor global con id").toBeTruthy();
+  try {
+    await page.goto(`/admin/matriz?product=${productId}`);
+    await openNewAttrModal(page);
+    await page.locator("#mx-attr-mod").selectOption(MOD_COLOR);
+    // Aparece en el grupo de existentes (todavía no asignados).
+    await expect(page.locator("#mx-attr-val optgroup option", { hasText: label })).toHaveCount(1, { timeout: 15_000 });
+    await page.locator("#mx-attr-val").selectOption(gid);
+    await page.click("#mx-attr-add");
+    // Chip en armado + asignación persistida en el producto.
+    await expect(page.locator("#mx-new-config .mx-chip").filter({ hasText: label })).toBeVisible();
+    await expect.poll(async () => {
+      const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/attributes`);
+      const color = ((json?.attributes ?? []) as any[]).find((m: any) => m.module_id === MOD_COLOR);
+      return ((color?.values ?? []) as any[]).some((v: any) => String(v.id) === String(gid));
+    }, { timeout: 15_000 }).toBe(true);
+    await page.click("#mx-attr-done");
+  } finally {
+    // Limpieza total: chip pendiente fuera, desasignar y borrar el global.
+    const chipDel = page.locator("#mx-new-config .mx-chip", { hasText: label }).locator("[data-pending-del]");
+    if (await chipDel.count()) await chipDel.first().click();
+    await del(page.request, `/api/admin/products/${productId}/attributes/${MOD_COLOR}/values/${gid}`);
+    await del(page.request, `/api/admin/attributes/values/${gid}`);
+  }
+});
+
 test("nuevo módulo desde el modal", async ({ page }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
   await openNewAttrModal(page);
