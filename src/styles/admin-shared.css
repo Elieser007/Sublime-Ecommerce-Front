@@ -1211,6 +1211,11 @@ button.mx-dep.is-on {
   padding: 20px;
   max-width: 420px;
   width: calc(100vw - 48px);
+  /* Centrado blindado: el UA centra con margin:auto, pero cualquier reset
+     presente o futuro lo rompería y el diálogo caería al flujo del documento. */
+  margin: auto;
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
 }
 #mx-attr-modal::backdrop { background: rgba(0, 0, 0, 0.6); }
 #mx-attr-modal h3 { margin: 0 0 12px; }

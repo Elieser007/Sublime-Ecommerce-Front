@@ -3,8 +3,9 @@
  * Admin Matriz — /admin/matriz
  *
  * UI determinista de combinaciones (S1/S2/S3/S5):
- * - Lateral con tabs Atributos | Volumen. Atributos asigna módulos/valores y
- *   edita el extra global de cada valor (solo si ≠ 0). Volumen administra las
+ * - Lateral solo con Volumen (precio base por cantidad). Los atributos se
+ *   cargan en el modal "+ Agregar atributo" de cada card (uno por vez,
+ *   con alta de valores y módulos inline). Volumen administra las
  *   cantidades y el precio BASE de cada escalón (único lugar de la base).
  * - A la derecha, una card por COMBINACIÓN declarada ("Material: Algodón +
  *   Talle: S"): check Existe (destildar = borrar), botón Desactivar/Activar,
@@ -82,7 +83,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           <label class="mx-new-field"><span class="label-sm">Módulo</span><select id="mx-attr-mod" class="form-select"></select></label>
           <label class="mx-new-field"><span class="label-sm">Valor</span><select id="mx-attr-val" class="form-select" disabled><option value="">…</option></select></label>
           <div class="mx-new-value-row"><input type="text" id="mx-attr-new" class="form-input form-input--sm" placeholder="+ Nuevo valor…" aria-label="Nombre del nuevo valor" /><button type="button" class="btn btn--secondary btn--sm" id="mx-attr-new-add">Crear y usar</button></div>
-          <details class="mx-new-mod"><summary>+ Nuevo módulo</summary><div class="mx-new-value-row"><select id="mx-attr-newmod" class="form-select" aria-label="Módulo nuevo para el producto"></select><button type="button" class="btn btn--secondary btn--sm" id="mx-attr-newmod-add">Agregar</button></div></details>
+          <details class="mx-new-mod" id="mx-attr-newmod-wrap"><summary>+ Nuevo módulo</summary><div class="mx-new-value-row"><select id="mx-attr-newmod" class="form-select" aria-label="Módulo nuevo para el producto"></select><button type="button" class="btn btn--secondary btn--sm" id="mx-attr-newmod-add">Agregar</button></div></details>
+          <p class="sub" id="mx-attr-hint" hidden>Este producto todavía no tiene módulos: agregá el primero con <b>+ Nuevo módulo</b> y después creá sus valores con <b>+ Nuevo valor</b>.</p>
           <p class="form-error" id="mx-attr-err"></p>
           <div class="form-row"><button type="button" class="btn btn--primary btn--sm" id="mx-attr-add">Agregar a la combinación</button><button type="button" class="btn btn--secondary btn--sm" id="mx-attr-done">Listo</button></div>
         </dialog>
@@ -650,6 +652,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     attrModalTarget = target;
     attrModalError('');
     refreshAttrModalModules();
+    // Sin módulos asignados el combo queda vacío: se guía al + Nuevo módulo.
+    const hint = $('mx-attr-hint');
+    const wrap = $('mx-attr-newmod-wrap') as HTMLDetailsElement | null;
+    if (hint) hint.hidden = modules.length > 0;
+    if (wrap && modules.length === 0) wrap.open = true;
     const { dlg } = attrModalEls();
     if (!dlg) return;
     if (typeof dlg.showModal === 'function' && !dlg.open) {
@@ -694,6 +701,13 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       vals.map((v: any) => `<option value="${esc(String(v.id))}">${esc(v.label)}</option>`).join('');
     val.disabled = vals.length === 0;
     if (preselectVid) val.value = preselectVid;
+  }
+  async function depValues(moduleId: string): Promise<any[]> {
+    if (!moduleId) return [];
+    const res = await fetch(`${API_URL}/api/admin/attributes/values?module_id=${moduleId}`, { credentials: 'include' });
+    if (!res.ok) return [];
+    const d = await res.json();
+    return d.data || [];
   }
   async function attrModalEnsureValue(mid: string, label: string): Promise<string | null> {
     // Si ya existe globalmente (otra escritura igual), se asigna sin duplicar.
@@ -759,7 +773,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       </article>`;
     }).join('');
     const empty = vals.length === 0
-      ? '<p class="attr-empty-state">Asigná módulos y valores en el lateral (Atributos) para poder crear combinaciones.</p>'
+      ? '<p class="attr-empty-state">Sin módulos asignados: abrí + Nueva combinación → + Agregar atributo → + Nuevo módulo para empezar.</p>'
       : cards.length === 0
         ? '<p class="attr-empty-state">Todavía no hay combinaciones declaradas: creá la primera con la card de abajo.</p>'
         : '';
@@ -971,10 +985,15 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       const mid = sel?.value || '';
       if (!mid || !productId) { attrModalError('Elegí un módulo para agregar.'); return; }
       attrModalError('');
-      await fetch(`${API_URL}/api/admin/products/${productId}/attributes`, {
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/attributes`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({ module_id: mid }),
       });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({} as any));
+        attrModalError((e as any)?.error || 'No se pudo agregar el módulo.');
+        return;
+      }
       await loadAll();
       refreshAttrModalModules(mid);
     });
