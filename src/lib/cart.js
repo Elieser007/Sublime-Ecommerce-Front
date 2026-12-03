@@ -121,6 +121,9 @@ export function addToCartWithOptions(product) {
       existing.selected_tier_price = product.selected_tier_price;
       existing.selected_tier_min_qty = product.selected_tier_min_qty;
     }
+    if (product.configuration_explicit_tiers) {
+      existing.configuration_explicit_tiers = product.configuration_explicit_tiers;
+    }
     if (product.price_tiers) {
       existing.price_tiers = product.price_tiers;
     }
@@ -146,6 +149,7 @@ export function addToCartWithOptions(product) {
         selected_tier_min_qty: product.selected_tier_min_qty,
       } : {}),
       ...(product.selected_attributes ? { selected_attributes: product.selected_attributes } : {}),
+      ...(product.configuration_explicit_tiers ? { configuration_explicit_tiers: product.configuration_explicit_tiers } : {}),
     });
   }
 

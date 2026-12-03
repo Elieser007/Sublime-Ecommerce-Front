@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   getCart,
   addToCart,
@@ -193,6 +193,65 @@ describe('cart-utils', () => {
       expect(getEffectivePrice(item)).toBe(18000);
       expect(getEffectivePrice(item)).not.toBe(19000);
     });
+
+  describe('getEffectivePrice with explicit configuration tiers (Fase 3, S2)', () => {
+    beforeEach(() => {
+      clearCart();
+    });
+    afterEach(() => {
+      clearCart();
+    });
+    const tiers = [
+      { id: 't1', branch_id: 'b1', branch_name: 'B', min_quantity: 1, price: 20000 },
+      { id: 't2', branch_id: 'b1', branch_name: 'B', min_quantity: 6, price: 15000 },
+    ];
+    const attrs = {
+      'mod-material': { value_id: 'v-alg', label: 'Algodón', raw_value: 'algodon', price_modifier: 0 },
+    };
+
+    it('explicit tier price wins over tier + surcharges', () => {
+      const item = {
+        id: '1', name: 'A', price: 20000, image: 'x', quantity: 1, price_tiers: tiers,
+        selected_attributes: attrs,
+        configuration_explicit_tiers: [{ min_quantity: 1, price: 2000 }],
+      } as any;
+      expect(getEffectivePrice(item)).toBe(2000);
+    });
+
+    it('falls back to the formula for volumes without an explicit row', () => {
+      const item = {
+        id: '1', name: 'A', price: 20000, image: 'x', quantity: 6, price_tiers: tiers,
+        selected_attributes: attrs,
+        configuration_explicit_tiers: [{ min_quantity: 1, price: 2000 }],
+      } as any;
+      expect(getEffectivePrice(item)).toBe(15000);
+    });
+
+    it('explicit price 0 is honored (not treated as missing)', () => {
+      const item = {
+        id: '1', name: 'A', price: 20000, image: 'x', quantity: 1, price_tiers: tiers,
+        selected_attributes: attrs,
+        configuration_explicit_tiers: [{ min_quantity: 1, price: 0 }],
+      } as any;
+      expect(getEffectivePrice(item)).toBe(0);
+    });
+
+    it('addToCartWithOptions preserves explicit tiers on new and merged lines', () => {
+      const explicit = [{ min_quantity: 1, price: 2000 }];
+      const first = addToCartWithOptions({
+        id: '9', name: 'A', price: 20000, image: 'x', quantity: 1, price_tiers: tiers,
+        selected_attributes: attrs, configuration_explicit_tiers: explicit,
+      });
+      expect(first[0].configuration_explicit_tiers).toEqual(explicit);
+      expect(getEffectivePrice(first[0])).toBe(2000);
+      const second = addToCartWithOptions({
+        id: '9', name: 'A', price: 20000, image: 'x', quantity: 1, price_tiers: tiers,
+        selected_attributes: attrs, configuration_explicit_tiers: [{ min_quantity: 1, price: 2500 }],
+      });
+      expect(second[0].configuration_explicit_tiers).toEqual([{ min_quantity: 1, price: 2500 }]);
+      expect(getItemTotal(second[0])).toBe(2500 * 2);
+    });
+  });
 
     it('stores pure base price and pure tier price (D4 add contract)', () => {
       const tiers = [

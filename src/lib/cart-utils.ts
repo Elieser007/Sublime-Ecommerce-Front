@@ -1,6 +1,7 @@
 import type { PriceTier } from './public-api';
 import { getTierForQuantity, formatTierLabel } from './price-utils';
 import {
+  explicitTierPrice,
   normalizeVolumeModifiers,
   sumModifiers,
   type VolumeModifier,
@@ -38,6 +39,8 @@ export interface CartItem {
   configuration_id?: string | null;
   configuration_value_ids?: string[];
   configuration_labels?: string[];
+  /** Precios explícitos de la tupla por volumen (Fase 3, S2). Vacío/ausente = fórmula. */
+  configuration_explicit_tiers?: { min_quantity: number; price: number }[];
   /** Stock declarado de la tupla al momento de validar (null = sin control). */
   stock?: number | null;
   /** false = la tupla ya no está declarada/activa o no alcanza el stock. */
@@ -321,6 +324,7 @@ export interface ConfigurationSnapshot {
   configuration_id: string;
   configuration_value_ids: string[];
   configuration_labels: string[];
+  configuration_explicit_tiers?: { min_quantity: number; price: number }[];
   stock: number | null;
 }
 
@@ -350,6 +354,9 @@ export function persistConfigurationSnapshot(
         configuration_id: snapshot.configuration_id,
         configuration_value_ids: snapshot.configuration_value_ids,
         configuration_labels: snapshot.configuration_labels,
+        ...(snapshot.configuration_explicit_tiers !== undefined
+          ? { configuration_explicit_tiers: snapshot.configuration_explicit_tiers }
+          : {}),
         stock: snapshot.stock,
       };
     });
@@ -394,6 +401,10 @@ export function getApplicableTier(item: CartItem): PriceTier | null {
 }
 
 export function getEffectivePrice(item: CartItem): number {
+  // Fase 3 (S2): precio explícito de la combinación manda sobre todo.
+  const explicit = explicitTierPrice(item.configuration_explicit_tiers, getMatrixTierQty(item));
+  if (explicit !== null) return explicit;
+
   const surcharges = getSurcharges(item);
 
   let tierUnit: number;

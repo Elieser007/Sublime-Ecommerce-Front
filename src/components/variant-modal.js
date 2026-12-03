@@ -3,6 +3,7 @@ import { escapeHtml, sanitizeUrl } from '../lib/escape-html';
 import { formatPrice } from '../lib/format';
 import { isSelectionComplete } from '../lib/variant-logic';
 import {
+  explicitTierPrice,
   isClosedWorld,
   quickAddBlockMessage,
   resolveConfigurationPrice,
@@ -410,14 +411,14 @@ class VariantModal extends HTMLElement {
       tierQty = getTierForQuantity(this._priceTiers, this._quantity)?.min_quantity ?? 0;
     }
 
-    // Mundo cerrado: el precio sale de la tupla declarada. El bake SSG no trae
-    // precio (solo valor + modifier ya resueltos), así que se aplica la MISMA
-    // fórmula que el backend usó; una tupla no declarada nunca inventa precio.
+    // Mundo cerrado: el precio sale de la tupla declarada. Orden: explícito
+    // (bake/offline) → server-side → fórmula local.
     const state = this._quickAddState();
     let unitPrice;
     if (state.closedWorld) {
+      const explicitPrice = explicitTierPrice(state.configuration?.explicit_tiers, tierQty);
       const serverPrice = resolveConfigurationPrice(state.configuration, this._quantity);
-      unitPrice = serverPrice ?? (state.configuration
+      unitPrice = explicitPrice ?? serverPrice ?? (state.configuration
         ? resolveFinalPrice(basePrice, this._modules, this._selectedAttributes, tierQty)
         : this._basePrice);
     } else {
@@ -513,6 +514,8 @@ class VariantModal extends HTMLElement {
 
     const tier = getTierForQuantity(this._priceTiers, this._quantity);
 
+    const state = this._quickAddState();
+    const closedConfig = state.closedWorld ? state.configuration : null;
     addToCartWithOptions({
       id: this._productId,
       slug: this._productSlug || undefined,
@@ -525,6 +528,9 @@ class VariantModal extends HTMLElement {
       selected_tier_price: tier?.price,
       selected_tier_min_qty: tier?.min_quantity,
       selected_attributes: Object.keys(selectedAttributes).length > 0 ? selectedAttributes : undefined,
+      ...(closedConfig && Array.isArray(closedConfig.explicit_tiers)
+        ? { configuration_explicit_tiers: closedConfig.explicit_tiers }
+        : {}),
     });
 
     this._updateBadge();

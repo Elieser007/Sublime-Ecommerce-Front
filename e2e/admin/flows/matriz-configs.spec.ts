@@ -1,26 +1,23 @@
 /**
- * Admin E2E — Matriz combinaciones declaradas (mundo-cerrado F1 C7, S1/S2).
+ * Admin E2E — Matriz cards por combinación (mundo-cerrado determinista, S1/S2).
  *
  * Serial por archivo (D1 compartida); storageState de auth.setup (un solo
  * login). `reseedE2E()` en beforeAll deja el seed determinista.
  *
  * Fixture 100 % aislado: crea UN producto propio (nombre único E2E), dos
- * valores únicos en los módulos seed fijos mod-color/mod-size, los asigna,
- * crea UNA dependencia y al final borra todo (test + afterAll tolerante a
- * 404). Nunca toca productos, módulos ni valores del catálogo semilla, para
- * no interferir con los specs públicos que comparten la misma D1.
+ * valores únicos en los módulos seed mod-color/mod-size, los asigna, crea
+ * UNA dependencia legacy y UN tier; al final borra todo (test + afterAll
+ * tolerante a 404). Nunca toca el catálogo semilla.
  *
- * Valida de punta a punta (lo que el usuario pidió verificar en vivo):
- *  1. la tabla cartesiana renderiza las 4 tuplas como "no existe"
- *  2. declarar (tilde) persiste tras reload (round-trip API)
- *  3. stock 7 persiste tras reload (caso que falló en verificación manual
- *     por faltar blur: acá fill + Tab dispara el change como un humano)
- *  4. stock vacío = null (sin control)
- *  5. desactivar/reactivar persiste
- *  6. con configs declaradas el editor viejo queda oculto (C10)
- *  7. cobertura real X/Y (declaradas vs cartesiano, con fallback a reglas)
- *  8. destildar elimina, la cobertura vuelve a reglas viejas y el
- *     editor viejo reaparece (0 configs = legacy)
+ * Valida de punta a punta:
+ *  1. sin configs: 0 cards + card "+ Nueva combinación" + cobertura legacy
+ *  2. crear combinación por UI persiste tras reload
+ *  3. precio explícito por volumen persiste y /quote lo devuelve
+ *  4. vaciar vuelve al calculado (placeholder = tier+extras)
+ *  5. stock 7 persiste tras reload y vacío vuelve a null
+ *  6. desactivar/reactivar persiste y oculta el editor viejo
+ *  7. destildar (con confirm) borra la card, vuelve cobertura legacy y
+ *     reaparece el editor viejo con la dependencia
  */
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { BACKEND_URL, reseedE2E } from "../helpers";
@@ -37,6 +34,7 @@ const MOD_COLOR = "mod-color";
 const MOD_SIZE = "mod-size";
 
 let productId = "";
+let priceId = "";
 const colorNameA = uniq("E2E Rojo");
 const colorNameB = uniq("E2E Azul");
 const sizeNameA = uniq("E2E S");
@@ -46,7 +44,6 @@ let colorIdB = "";
 let sizeIdA = "";
 let sizeIdB = "";
 let depId = "";
-let priceId = "";
 
 async function api(
   request: APIRequestContext,
@@ -87,53 +84,56 @@ async function del(request: APIRequestContext, path: string): Promise<void> {
   expect([200, 201, 204, 404], `DELETE ${path} → ${status}`).toContain(status);
 }
 
-function configsTable(page: Page) {
-  return page.locator(".mx-configs-table");
-}
-
-function rowFor(page: Page, a: string, b: string) {
-  return configsTable(page)
-    .locator("tbody tr")
+function comboCard(page: Page, a: string, b: string) {
+  return page
+    .locator("#mx-cards article.mx-cfg-card")
     .filter({ hasText: a })
     .filter({ hasText: b });
 }
 
-async function configCount(request: APIRequestContext): Promise<number> {
+async function configIdOf(
+  request: APIRequestContext,
+  a: string,
+  b: string
+): Promise<string> {
   const { status, json } = await api(
     request,
     "GET",
     `/api/admin/products/${productId}/configurations`
   );
   expect(status).toBe(200);
-  return (json?.data ?? []).length;
-}
-
-async function configStock(
-  request: APIRequestContext,
-  a: string,
-  b: string
-): Promise<number | null | undefined> {
-  const { json } = await api(
-    request,
-    "GET",
-    `/api/admin/products/${productId}/configurations`
-  );
   const row = (json?.data ?? []).find(
     (c: any) =>
       (c?.values ?? []).some((v: any) => v.label === a) &&
       (c?.values ?? []).some((v: any) => v.label === b)
   );
-  return row?.stock;
+  expect(row?.id, `config ${a}+${b} declarada`).toBeTruthy();
+  return row.id;
+}
+
+async function quoteUnit(
+  request: APIRequestContext,
+  valueIds: string[],
+  quantity: number
+): Promise<number> {
+  const { status, json } = await api(
+    request,
+    "POST",
+    `/api/public/products/${productId}/quote`,
+    { value_ids: valueIds, quantity }
+  );
+  expect(status).toBe(200);
+  return json.unit_price;
 }
 
 test.beforeAll(() => {
   reseedE2E();
 });
 
-test("fixture aislado: producto + valores + asignación + dependencia", async ({
+test("fixture aislado: producto + valores + asignación + tier + dependencia", async ({
   page,
 }) => {
-  const tree = await apiExpect(page.request, "GET", "/api/public/categories/tree", undefined, 200);
+  const tree: any = await apiExpect(page.request, "GET", "/api/public/categories/tree", undefined, 200);
   const section = tree?.tree?.[0];
   const category = section?.categories?.[0];
   expect(section?.id, "seed trae secciones").toBeTruthy();
@@ -206,80 +206,121 @@ test("fixture aislado: producto + valores + asignación + dependencia", async ({
   expect(depId, "dependencia creada").toBeTruthy();
 
   await page.goto(`/admin/matriz?product=${productId}`);
-  const table = configsTable(page);
-  await expect(table).toBeVisible({ timeout: 15_000 });
-  await expect(table.locator("tbody tr")).toHaveCount(4);
+  await expect(page.locator("#mx-new-config")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("#mx-cards article.mx-cfg-card")).toHaveCount(0);
   await expect(page.locator("#mx-coverage")).toContainText(/3\/4.*reglas viejas/);
 });
 
-test("declarar una combinación persiste tras reload", async ({ page }) => {
+test("crear combinación por UI persiste tras reload", async ({ page }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
-  const row = rowFor(page, colorNameA, sizeNameA);
-  await expect(row.getByText("no existe")).toBeVisible();
-  await row.locator('input[type="checkbox"]').check();
-  await expect(row.locator(".mx-cfg-pill--active")).toBeVisible({ timeout: 15_000 });
-  expect(await configCount(page.request)).toBe(1);
+  const selects = page.locator("#mx-new-config select");
+  await expect(selects).toHaveCount(2);
+  await selects.nth(0).selectOption({ label: colorNameA });
+  await selects.nth(1).selectOption({ label: sizeNameA });
+  await page.locator("[data-new-config-create]").click();
+  const card = comboCard(page, colorNameA, sizeNameA);
+  await expect(card).toBeVisible({ timeout: 15_000 });
+
+  const cfgId = await configIdOf(page.request, colorNameA, sizeNameA);
+  expect(cfgId).toBeTruthy();
 
   await page.reload();
-  const row2 = rowFor(page, colorNameA, sizeNameA);
-  await expect(row2.locator(".mx-cfg-pill--active")).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator("#mx-coverage")).toContainText("1/4 declaradas");
+  await expect(comboCard(page, colorNameA, sizeNameA)).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("#mx-coverage")).toContainText("1/4");
 });
 
-test("stock 7 persiste tras reload y vacío vuelve a sin control", async ({
+test("precio explícito por volumen persiste y /quote lo devuelve", async ({
   page,
 }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
-  const row = rowFor(page, colorNameA, sizeNameA);
-  const stock = row.locator('input[type="number"]');
+  const cfgId = await configIdOf(page.request, colorNameA, sizeNameA);
+  const card = comboCard(page, colorNameA, sizeNameA);
+  const price = card.locator(`input[data-cfg-tier="${cfgId}|1"]`);
+  await price.fill("2000");
+  await price.press("Tab");
+  await expect
+    .poll(async () => quoteUnit(page.request, [colorIdA, sizeIdA], 1), { timeout: 15_000 })
+    .toBe(2000);
+
+  await page.reload();
+  const card2 = comboCard(page, colorNameA, sizeNameA);
+  await expect(card2.locator(`input[data-cfg-tier="${cfgId}|1"]`)).toHaveValue("2000");
+});
+
+test("vaciar vuelve al calculado", async ({ page }) => {
+  await page.goto(`/admin/matriz?product=${productId}`);
+  const cfgId = await configIdOf(page.request, colorNameA, sizeNameA);
+  const card = comboCard(page, colorNameA, sizeNameA);
+  const price = card.locator(`input[data-cfg-tier="${cfgId}|1"]`);
+  await price.fill("");
+  await price.press("Tab");
+  await expect
+    .poll(async () => quoteUnit(page.request, [colorIdA, sizeIdA], 1), { timeout: 15_000 })
+    .toBe(10000);
+
+  await page.reload();
+  const card2 = comboCard(page, colorNameA, sizeNameA);
+  const input = card2.locator(`input[data-cfg-tier="${cfgId}|1"]`);
+  await expect(input).toHaveValue("");
+  await expect(input).toHaveAttribute("placeholder", "10000");
+});
+
+test("stock 7 persiste tras reload y vacío vuelve a null", async ({ page }) => {
+  await page.goto(`/admin/matriz?product=${productId}`);
+  const card = comboCard(page, colorNameA, sizeNameA);
+  const stock = card.locator(`input[data-cfg-stock]`);
   await stock.fill("7");
   await stock.press("Tab");
   await expect
-    .poll(async () => configStock(page.request, colorNameA, sizeNameA), { timeout: 15_000 })
+    .poll(async () => {
+      const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/configurations`);
+      return (json?.data ?? []).find((c: any) =>
+        (c?.values ?? []).some((v: any) => v.label === colorNameA)
+      )?.stock;
+    }, { timeout: 15_000 })
     .toBe(7);
 
   await page.reload();
-  const row2 = rowFor(page, colorNameA, sizeNameA);
-  await expect(row2.locator('input[type="number"]')).toHaveValue("7");
+  const card2 = comboCard(page, colorNameA, sizeNameA);
+  await expect(card2.locator(`input[data-cfg-stock]`)).toHaveValue("7");
 
-  await row2.locator('input[type="number"]').fill("");
-  await row2.locator('input[type="number"]').press("Tab");
+  await card2.locator(`input[data-cfg-stock]`).fill("");
+  await card2.locator(`input[data-cfg-stock]`).press("Tab");
   await expect
-    .poll(async () => configStock(page.request, colorNameA, sizeNameA), { timeout: 15_000 })
+    .poll(async () => {
+      const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/configurations`);
+      return (json?.data ?? []).find((c: any) =>
+        (c?.values ?? []).some((v: any) => v.label === colorNameA)
+      )?.stock ?? null;
+    }, { timeout: 15_000 })
     .toBeNull();
 });
 
-test("desactivar y reactivar persiste", async ({ page }) => {
+test("desactivar oculta el editor viejo; reactivar lo mantiene oculto", async ({
+  page,
+}) => {
   await page.goto(`/admin/matriz?product=${productId}`);
-  const row = rowFor(page, colorNameA, sizeNameA);
-  await row.getByRole("button", { name: "Desactivar" }).click();
-  await expect(row.locator(".mx-cfg-pill--inactive")).toBeVisible({ timeout: 15_000 });
+  const card = comboCard(page, colorNameA, sizeNameA);
+  await card.getByRole("button", { name: "Desactivar" }).click();
+  await expect(card.locator(".mx-cfg-pill--inactive")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("details.mx-legacy")).toBeHidden();
 
   await page.reload();
-  const row2 = rowFor(page, colorNameA, sizeNameA);
-  await expect(row2.locator(".mx-cfg-pill--inactive")).toBeVisible({ timeout: 15_000 });
+  const card2 = comboCard(page, colorNameA, sizeNameA);
+  await expect(card2.locator(".mx-cfg-pill--inactive")).toBeVisible({ timeout: 15_000 });
 
-  await row2.getByRole("button", { name: "Activar" }).click();
-  await expect(row2.locator(".mx-cfg-pill--active")).toBeVisible({ timeout: 15_000 });
+  await card2.getByRole("button", { name: "Activar" }).click();
+  await expect(card2.locator(".mx-cfg-pill--active")).toBeVisible({ timeout: 15_000 });
 });
 
-test("con combinaciones declaradas el editor viejo queda oculto", async ({
-  page,
-}) => {
+test("destildar borra la card y vuelve el editor viejo", async ({ page }) => {
+  page.on("dialog", (d) => d.accept());
   await page.goto(`/admin/matriz?product=${productId}`);
-  const legacy = page.locator("details.mx-legacy");
-  await expect(legacy.first()).toBeAttached();
-  await expect(legacy.first()).toBeHidden();
-});
-
-test("destildar elimina y la cobertura vuelve a reglas viejas", async ({
-  page,
-}) => {
-  await page.goto(`/admin/matriz?product=${productId}`);
-  const row = rowFor(page, colorNameA, sizeNameA);
-  await row.locator('input[type="checkbox"]').uncheck();
-  await expect(row.getByText("no existe")).toBeVisible({ timeout: 15_000 });
-  expect(await configCount(page.request)).toBe(0);
+  const card = comboCard(page, colorNameA, sizeNameA);
+  await card.locator('input[data-cfg-exists]').uncheck();
+  await expect(comboCard(page, colorNameA, sizeNameA)).toHaveCount(0, { timeout: 15_000 });
+  const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/configurations`);
+  expect((json?.data ?? []).length).toBe(0);
   await expect(page.locator("#mx-coverage")).toContainText(/3\/4.*reglas viejas/);
   const legacy = page.locator("details.mx-legacy");
   await expect(legacy.first()).toBeVisible();
@@ -309,7 +350,7 @@ test("limpia fixture: borra todo lo creado", async ({ page }) => {
   }
   if (productId) await del(req, `/api/products/${productId}`);
   const gone = await api(req, "GET", `/api/public/products/${productId}`);
-  expect([404, 400], `producto eliminado → ${gone.status}`).toContain(gone.status);
+  expect([400, 404], `producto eliminado → ${gone.status}`).toContain(gone.status);
 });
 
 test.afterAll(async ({ browser }) => {
