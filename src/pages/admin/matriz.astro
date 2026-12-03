@@ -345,7 +345,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             ${(m.values || []).map((v: any) => `
               <div class="attr-value-row">
                 <span class="attr-value-label">${esc(v.label)}</span>
-                <span class="attr-value-price"><input type="number" class="form-input form-input--sm" style="width:90px" value="${Number(v.price_modifier) || 0}" data-mod="${escId(m.module_id)}:${escId(v.id)}" aria-label="Modifier global ${esc(v.label)}" /></span>
+                <span class="attr-value-price" title="Extra global de ${esc(v.label)}: se suma en TODOS los volúmenes. Para un solo volumen, usá el + extra de su card."><span class="sub" style="font-size:11px">+ extra global</span><input type="number" class="form-input form-input--sm" style="width:90px" value="${Number(v.price_modifier) || 0}" data-mod="${escId(m.module_id)}:${escId(v.id)}" aria-label="Extra global de ${esc(v.label)}, se suma en todos los volúmenes" /></span>
                 <button type="button" class="btn btn--danger btn--sm" data-delval="${escId(m.module_id)}:${escId(v.id)}" aria-label="Quitar valor ${esc(v.label)}">×</button>
               </div>`).join('') || '<p class="attr-empty-state">Sin valores.</p>'}
           </div>
