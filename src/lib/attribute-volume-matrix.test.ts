@@ -10,10 +10,17 @@ import {
   getConfigurationCoverage,
   getCoverage,
   indexConfigurations,
+  configurationCards,
+  configurationLabels,
+  configurationTierPrices,
+  configurationTitle,
+  explicitTierPrice,
+  normalizeExplicitTiers,
   normalizeVolumeModifiers,
   parseStockInput,
   selectedModifier,
   sumModifiers,
+  unitPriceForConfiguration,
   unitPriceForTier,
   validateNewVolume,
   validateNewVariety,
@@ -372,5 +379,118 @@ describe('getConfigurationCoverage (activas vs cartesiano)', () => {
       active: 1,
     });
     expect(getConfigurationCoverage(TIER_OK, [], [])).toMatchObject({ hasValues: false, total: 0 });
+  });
+});
+
+// ─── F1 (S2/S5): precio final por combinación × volumen ────────────────
+//
+// El admin edita el precio FINAL de una combinación en un volumen. La fila
+// explícita (contrato B1: GET/PUT/DELETE .../configurations/:id/tiers) tiene
+// prioridad; sin fila, el precio se calcula con la fórmula vigente
+// (tier + Σ extras). Nada de ceros: una fila inválida se descarta.
+
+describe('normalizeExplicitTiers (filas B1 tolerantes)', () => {
+  it('acepta un array válido, lo ordena y descarta basura', () => {
+    const raw = [
+      { min_quantity: 6, price: 1500 },
+      { min_quantity: 1, price: 2000 },
+      { min_quantity: 0, price: 1000 },       // cantidad inválida
+      { min_quantity: 3, price: 0 },          // precio 0 = basura (S5)
+      { min_quantity: 2, price: -5 },         // precio negativo
+      { min_quantity: 4.5, price: 1000 },     // no entero
+      { min_quantity: 12, price: '2500' },    // string numérico
+      null,
+      'x',
+    ];
+    expect(normalizeExplicitTiers(raw)).toEqual([
+      { min_quantity: 1, price: 2000 },
+      { min_quantity: 6, price: 1500 },
+      { min_quantity: 12, price: 2500 },
+    ]);
+  });
+
+  it('tolera JSON string y devuelve [] ante ausencia o corrupción', () => {
+    expect(normalizeExplicitTiers('[{"min_quantity":6,"price":1500}]')).toEqual([
+      { min_quantity: 6, price: 1500 },
+    ]);
+    expect(normalizeExplicitTiers(null)).toEqual([]);
+    expect(normalizeExplicitTiers(undefined)).toEqual([]);
+    expect(normalizeExplicitTiers('{no json')).toEqual([]);
+    expect(normalizeExplicitTiers({ min_quantity: 1, price: 2 })).toEqual([]);
+  });
+
+  it('en duplicados gana la última fila del volumen', () => {
+    expect(
+      normalizeExplicitTiers([
+        { min_quantity: 6, price: 1500 },
+        { min_quantity: 6, price: 1400 },
+      ])
+    ).toEqual([{ min_quantity: 6, price: 1400 }]);
+  });
+});
+
+describe('explicitTierPrice / unitPriceForConfiguration', () => {
+  const EXPLICIT = [{ min_quantity: 6, price: 1500 }];
+
+  it('devuelve el precio explícito solo para el volumen exacto', () => {
+    expect(explicitTierPrice(EXPLICIT, 6)).toBe(1500);
+    expect(explicitTierPrice(EXPLICIT, 1)).toBeNull();
+    expect(explicitTierPrice([], 6)).toBeNull();
+    expect(explicitTierPrice(EXPLICIT, 0)).toBeNull();
+  });
+
+  it('sin fila explícita cae a la fórmula vigente (tier + Σ extras)', () => {
+    const values = [{ value_id: 'v1', price_modifier: 500 }];
+    expect(unitPriceForConfiguration(1000, 1, values)).toBe(1500);
+    expect(unitPriceForConfiguration(1000, 6, values, EXPLICIT)).toBe(1500);
+    expect(unitPriceForConfiguration(900, 1, values, EXPLICIT)).toBe(1400);
+  });
+
+  it('el explícito reemplaza el cálculo (no se le suma nada)', () => {
+    const values = [{ value_id: 'v1', price_modifier: 500 }];
+    expect(unitPriceForConfiguration(1000, 6, values, EXPLICIT)).toBe(1500);
+    expect(unitPriceForConfiguration(1000, 6, values, [{ min_quantity: 6, price: 900 }])).toBe(900);
+  });
+
+  it('configurationTierPrices arma la fila de la card: base, extras y final', () => {
+    const rows = configurationTierPrices(
+      [
+        { id: 't1', min_quantity: 1, price: 1000 },
+        { id: 't6', min_quantity: 6, price: 800 },
+      ],
+      [{ value_id: 'algodon', price_modifier: 500 }],
+      [{ min_quantity: 6, price: 1500 }]
+    );
+    expect(rows).toEqual([
+      { min_quantity: 1, base: 1000, extras: 500, computed: 1500, explicit: null, unit: 1500 },
+      { min_quantity: 6, base: 800, extras: 500, computed: 1300, explicit: 1500, unit: 1500 },
+    ]);
+  });
+});
+
+describe('configurationLabels / configurationTitle / configurationCards', () => {
+  it('titula la combinación en el orden de los módulos, no del payload', () => {
+    expect(configurationLabels(['s', 'algodon'], VALUES_2X2)).toEqual([
+      'Material: Algodón',
+      'Talle: S',
+    ]);
+    expect(configurationTitle(['s', 'algodon'], VALUES_2X2)).toBe('Material: Algodón + Talle: S');
+  });
+
+  it('muestra ids desconocidos al final para no mentir por omisión', () => {
+    expect(configurationTitle(['ghost', 'algodon'], VALUES_2X2)).toBe('Material: Algodón + ghost');
+  });
+
+  it('arma una card por combinación declarada, ordenadas por título', () => {
+    const cards = configurationCards(
+      [mkCfg('c2', ['lino', 's']), mkCfg('c1', ['algodon', 'm'], { is_active: 0 })],
+      VALUES_2X2
+    );
+    expect(cards.map((c) => [c.config.id, c.title, c.status])).toEqual([
+      ['c1', 'Material: Algodón + Talle: M', 'inactive'],
+      ['c2', 'Material: Lino + Talle: S', 'active'],
+    ]);
+    expect(cards[0].value_ids).toEqual(['algodon', 'm']);
+    expect(configurationCards([], VALUES_2X2)).toEqual([]);
   });
 });

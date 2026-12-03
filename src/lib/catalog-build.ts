@@ -21,8 +21,12 @@
  * - EMPTY_VARIANTS_DATA — no-variant graph fallback.
  */
 
-import { fetchCatalogBatches, type ProductWithDetails } from "./catalog-batch";
-import type { BakedConfiguration, BakedModule, VariantDependency } from "./variant-filter";
+import {
+  fetchCatalogBatches,
+  type BakedConfigurationWithTiers,
+  type ProductWithDetails,
+} from "./catalog-batch";
+import type { BakedModule, VariantDependency } from "./variant-filter";
 
 /** Shape of the baked graph consumed by the variant modal and embedded in the
  * product page as the inert `variants-data` JSON payload.
@@ -35,7 +39,14 @@ import type { BakedConfiguration, BakedModule, VariantDependency } from "./varia
 export interface BakedVariantData {
   modules: BakedModule[];
   dependencies: VariantDependency[];
-  configurations: BakedConfiguration[];
+  /**
+   * Combinaciones declaradas (mundo cerrado) + `explicit_tiers` por
+   * combinación (contrato B1): precio FINAL fijado por el admin para
+   * (combinación, volumen). `[]`/ausente = precio calculado con la fórmula
+   * actual. La PDP resuelve el precio offline combinando ambos
+   * (`unitPriceForConfiguration`), sin backend.
+   */
+  configurations: BakedConfigurationWithTiers[];
   hasConfigurations: boolean;
   basePrice: number;
 }

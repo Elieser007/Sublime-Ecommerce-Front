@@ -20,7 +20,17 @@
  */
 
 import type { BakedConfiguration, BakedModule, VariantDependency } from "./variant-filter";
-import { normalizeVolumeModifiers } from "./attribute-volume-matrix";
+import { normalizeExplicitTiers, normalizeVolumeModifiers, type ExplicitTier } from "./attribute-volume-matrix";
+
+/**
+ * Combinación declarada + `explicit_tiers` (contrato B1): el precio FINAL que
+ * el admin fijó para (combinación, volumen). `[]`/ausente = precio calculado
+ * (`tier + Σ extras`). El bake lo propaga tal cual para que la PDP resuelva
+ * el precio offline con `unitPriceForConfiguration`.
+ */
+export interface BakedConfigurationWithTiers extends BakedConfiguration {
+  explicit_tiers?: ExplicitTier[];
+}
 
 export interface ProductImage {
   id: string;
@@ -71,7 +81,7 @@ export interface ProductWithDetails {
    * allowlists desde los valores asignados. [] = producto legacy, salvo que
    * `hasConfigurations` lo contradiga (cerrado sin oferta, C10).
    */
-  configurations: BakedConfiguration[];
+  configurations: BakedConfigurationWithTiers[];
   /**
    * `has_configurations` del catálogo (F1 C10): el producto tiene filas en
    * `product_configuration`. 1 con `configurations: []` = cerrado SIN oferta
@@ -86,7 +96,7 @@ export interface ProductWithDetails {
 export interface ResolvedGraph {
   modules: BakedModule[];
   dependencies: VariantDependency[];
-  configurations: BakedConfiguration[];
+  configurations: BakedConfigurationWithTiers[];
   hasConfigurations: boolean;
   basePrice: number;
   bakeFailed: boolean;
@@ -121,6 +131,22 @@ function normalizeModules(modules: BakedModule[]): BakedModule[] {
       volume_modifiers: normalizeVolumeModifiers((value as any).volume_modifiers, String((value as any).value_id ?? '')),
     })),
   }));
+}
+
+/**
+ * Normaliza las combinaciones declaradas del bake: cada una gana
+ * `explicit_tiers` (array válido de precios finales por volumen). Si el wire
+ * no manda el campo (payload viejo), la fila queda intacta y el precio se
+ * resuelve con la fórmula actual; una fila explícita corrupta degrada a [].
+ */
+function normalizeConfigurations(
+  configurations: BakedConfiguration[]
+): BakedConfigurationWithTiers[] {
+  return configurations.map((config) => {
+    const raw = (config as unknown as Record<string, unknown>).explicit_tiers;
+    if (raw === undefined) return { ...config };
+    return { ...config, explicit_tiers: normalizeExplicitTiers(raw) };
+  });
 }
 
 /**
@@ -169,7 +195,7 @@ export function resolveProductGraph(product: unknown): ResolvedGraph {
     dependencies: corrupt ? [] : parsedDependencies,
     // A corrupt graph is not a sellable closed world: no declared tuples ship,
     // but bakeFailed blocks the purchase anyway (never a silent open world).
-    configurations: corrupt ? [] : parsedConfigurations,
+    configurations: corrupt ? [] : normalizeConfigurations(parsedConfigurations),
     // El flag es independiente del grafo: si el grafo está corrupto,
     // bakeFailed ya bloquea la compra y el mundo sigue siendo cerrado.
     hasConfigurations,

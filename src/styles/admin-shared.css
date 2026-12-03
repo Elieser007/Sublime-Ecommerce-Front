@@ -881,6 +881,76 @@ tr:hover .cell-actions {
 .mx-preview b {
   color: var(--primary);
 }
+/* F1 (S1/S2/S3/S5) — cards por COMBINACIÓN (inyectadas por innerHTML). */
+.mx-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.mx-cfg-card--inactive {
+  opacity: 0.65;
+}
+.mx-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(62, 72, 80, 0.2);
+}
+.mx-exists {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--on-surface);
+  cursor: pointer;
+}
+.mx-exists input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.mx-stock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.mx-stock .form-input--sm {
+  width: 110px;
+}
+/* Ayuda no técnica de la matriz (se inyecta/usa fuera de .mx-configs). */
+.mx-help {
+  margin: 8px 0 0;
+  line-height: 1.6;
+  color: var(--on-surface-variant);
+}
+.mx-help b {
+  color: var(--on-surface);
+}
+/* Texto tenue "(base B + extras E)": solo informativo, nunca editable. */
+.mx-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  opacity: 0.8;
+}
+.mx-card--new {
+  border-style: dashed;
+}
+.mx-new-fields {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.mx-new-field {
+  display: grid;
+  gap: 4px;
+}
 .mx-volrow {
   display: grid;
   grid-template-columns: 1fr 1fr auto;

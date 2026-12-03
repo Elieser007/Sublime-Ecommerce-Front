@@ -1,32 +1,36 @@
 ---
 /**
- * Admin Matriz — /admin/matriz (S3-S7)
+ * Admin Matriz — /admin/matriz
  *
- * Página dedicada de la UI unificada atributo × volumen (artboard 02):
- * - Selector de producto arriba.
- * - Lateral con tabs Atributos | Volumen (módulos asignados, dependencias,
- *   tiers con base editable, alta de volumen).
- * - Cards por variedad a la derecha (espejo de tienda), con input por celda
- *   que persiste overrides (PUT) o vuelve al global (DELETE/PUT global).
- * - Cobertura bloqueante: sin huecos (toda celda computa).
- * - F1 C7: "Combinaciones declaradas" arriba (tilde de existencia + stock por
- *   fila, mundo cerrado). El editor viejo de exclusiones queda debajo, plegado
- *   como legado hasta C10.
+ * UI determinista de combinaciones (S1/S2/S3/S5):
+ * - Lateral con tabs Atributos | Volumen. Atributos asigna módulos/valores y
+ *   edita el extra global de cada valor (solo si ≠ 0). Volumen administra las
+ *   cantidades y el precio BASE de cada escalón (único lugar de la base).
+ * - A la derecha, una card por COMBINACIÓN declarada ("Material: Algodón +
+ *   Talle: S"): check Existe (destildar = borrar), botón Desactivar/Activar,
+ *   stock y una fila por volumen con el precio FINAL editable (vacío = precio
+ *   calculado: base del volumen + extras de los valores).
+ * - Card "+ Nueva combinación": se elige un valor por módulo asignado y se
+ *   crea la combinación (POST /configurations).
+ * - Cobertura = combinaciones declaradas ACTIVAS contra el cartesiano.
+ *   El editor viejo de exclusiones queda solo para productos legacy (0 cards).
  *
- * Lógica de precio en src/lib/attribute-volume-matrix.ts (testeada);
- * acá solo fetch con credentials y pintura con clases admin existentes.
+ * Contratos: C6 (configurations CRUD) + B1 (`.../configurations/:id/tiers`:
+ * GET {data:[{min_quantity,price}]}, PUT upsert, DELETE por min_quantity).
+ * Lógica pura y testeada en src/lib/attribute-volume-matrix.ts; acá solo fetch
+ * con credentials y pintura con clases admin existentes.
  */
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import AdminSidebar from '../../components/AdminSidebar.astro';
 ---
 
-<AdminLayout title="Matriz variedad × volumen — Admin">
+<AdminLayout title="Matriz de combinaciones — Admin">
   <AdminSidebar active="matriz" />
   <main class="admin-main">
     <div class="admin-header">
       <div>
-        <h1 class="headline-lg-mobile">Matriz variedad × volumen</h1>
-        <p class="body-md admin-subtitle">Precio final de cada variedad en cada volumen. La celda vacía usa el global: ninguna variedad queda sin precio.</p>
+        <h1 class="headline-lg-mobile">Matriz de combinaciones</h1>
+        <p class="body-md admin-subtitle">Cada card es una combinación que se vende (Material + Talle). Ahí se ve si existe, su stock y el precio final por volumen. La card vacía de precio usa el calculado: ninguna combinación queda sin precio.</p>
       </div>
     </div>
 
@@ -38,34 +42,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 
     <p class="form-error" id="mx-error" role="alert"></p>
 
-    <section class="mx-configs" aria-labelledby="mx-configs-title">
-      <div class="mx-cover">
-        <strong id="mx-configs-title">Combinaciones declaradas</strong>
-        <span class="badge badge--sm" id="mx-config-count" role="status">—</span>
-        <span style="flex:1"></span>
-        <button type="button" class="btn btn--secondary btn--sm" id="mx-configs-reload">Actualizar</button>
-      </div>
-      <p class="sub mx-help"><b>Qué es declarar:</b> acá decís qué combinaciones existen de verdad. <b>Solo lo tildado</b> se puede ver y comprar en la tienda; lo que no está declarado no existe para el cliente. Se guarda al instante (no hace falta Guardar).</p>
-      <p class="sub mx-help"><b>Stock:</b> cuántas unidades hay de esa combinación. Si llega a <b>0</b>, la combinación sigue declarada pero la tienda la muestra <b>sin stock</b> y no se puede comprar. Dejá el campo <b>vacío</b> si no querés controlar cantidades (sin control: nunca se agota).</p>
-      <p class="sub mx-help"><b>Desactivar</b> deja la combinación declarada pero fuera de la tienda (ej. la pausás un tiempo). <b>Destildar</b> la borra: la combinación deja de existir.</p>
-      <div class="mx-config-wrap">
-        <table class="mx-configs-table">
-          <thead>
-            <tr>
-              <th scope="col">Combinación</th>
-              <th scope="col">Existe</th>
-              <th scope="col">Stock</th>
-              <th scope="col">Estado</th>
-              <th scope="col">Acción</th>
-            </tr>
-          </thead>
-          <tbody id="mx-configs-body">
-            <tr><td colspan="5" class="attr-empty-state">Elegí un producto para ver sus combinaciones.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
     <div class="mx-layout">
       <aside class="mx-side" aria-label="Atributos y volúmenes">
         <div class="mx-tabs" role="tablist" aria-label="Lateral">
@@ -75,7 +51,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         <div class="mx-pane" id="mx-pane-attr" role="tabpanel" aria-labelledby="mx-tab-attr">
           <section aria-label="Módulos asignados">
             <h2 class="label-sm">Módulos asignados</h2>
-            <p class="sub" style="font-size:12px">Un módulo agrupa opciones: ej. Material → Algodón, Poliéster.</p>
+            <p class="sub" style="font-size:12px">Un módulo agrupa opciones: ej. Material → Algodón, Poliéster. Los precios se editan en las cards de combinación, no por valor suelto.</p>
             <div class="form-row" style="margin-bottom:8px">
               <select id="mx-add-module" class="form-select body-md" aria-label="Agregar módulo">
                 <option value="">+ Agregar módulo</option>
@@ -100,31 +76,32 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
               <p class="form-error" id="mx-dep-err"></p>
             </section>
           </details>
+          <div id="mx-legacy-values" hidden></div>
         </div>
         <div class="mx-pane" id="mx-pane-vol" role="tabpanel" aria-labelledby="mx-tab-vol" hidden>
           <section aria-label="Volúmenes">
-            <h2 class="label-sm">Volumen · precios por cantidad</h2>
-            <p class="sub" style="font-size:12px">Escalones de cantidad: desde esa cantidad rige el precio unitario — <b>reemplaza</b> el precio base del producto (ej. 6u → ₲225.000 c/u). El global de cada variedad se suma encima.</p>
+            <h2 class="label-sm">Volumen · precio base por cantidad</h2>
+            <p class="sub" style="font-size:12px">Escalones de cantidad: desde esa cantidad rige el <b>precio base unitario</b> — reemplaza el precio base del producto (ej. 6u → ₲225.000 c/u). Los extras de cada valor se suman encima. El precio final de cada combinación se ajusta en su card.</p>
             <div id="mx-vols"><p class="attr-empty-state">—</p></div>
             <div class="form-row" style="margin-top:8px">
               <div class="form-group"><label class="label-sm" for="mx-new-qty">Desde (u.)</label><input type="number" id="mx-new-qty" class="form-input form-input--sm" min="1" placeholder="48" /></div>
               <div class="form-group"><label class="label-sm" for="mx-new-price">Precio unitario ₲</label><input type="number" id="mx-new-price" class="form-input form-input--sm" min="1" placeholder="16000" /></div>
               <div class="form-group"><label class="label-sm">&nbsp;</label><button type="button" class="btn btn--secondary btn--sm" id="mx-add-vol">+ Volumen</button></div>
             </div>
-            <p class="sub" style="font-size:12px">El precio unitario se edita en cada card. Acá solo se agregan o quitan cantidades (con Guardar arriba).</p>
+            <p class="sub" style="font-size:12px">Editá el precio base de cada escalón acá (se guarda solo). Acá también se agregan o quitan cantidades.</p>
           </section>
         </div>
       </aside>
       <div class="mx-main">
         <div class="mx-cover">
-          <strong id="mx-cards-title">Cards por variedad</strong>
+          <strong id="mx-cards-title">Combinaciones que se venden</strong>
           <span class="badge badge--sm" id="mx-coverage" role="status">—</span>
           <span style="flex:1"></span>
-          <button type="button" class="btn btn--secondary btn--sm" id="mx-discard" hidden>Descartar</button>
-          <button type="button" class="btn btn--primary btn--sm" id="mx-save" disabled>Guardar</button>
+          <button type="button" class="btn btn--secondary btn--sm" id="mx-cards-reload">Actualizar</button>
         </div>
-        <p class="sub" id="mx-legend" style="font-size:12px">El <b>global</b> se suma al precio en todos los volúmenes (se edita en el lateral). La <b>base</b> de cada volumen <b>reemplaza</b> el precio base del producto. La <b>celda vacía</b> usa el global. Lo que cambies antes de Guardar queda marcado.</p>
-        <div class="mx-grid" id="mx-cards"><p class="attr-empty-state">Elegí un producto para ver sus variedades.</p></div>
+        <p class="sub mx-help" id="mx-legend" style="font-size:12px"><b>Cada card es una combinación que existe</b> (ej. Material: Algodón + Talle: S). <b>Existe:</b> destildalo para borrarla (deja de estar en la tienda). <b>Desactivar</b> la pausa sin borrarla. <b>Stock</b> vacío = sin control de cantidad. En cada volumen, el <b>precio final</b> que escribas reemplaza el calculado; si lo dejás <b>vacío</b> se usa el calculado (precio base del volumen + extras de los valores). Todo se guarda al instante.</p>
+        <p class="sub mx-help" style="font-size:12px"><b>Crear:</b> usá la card <b>+ Nueva combinación</b> y elegí un valor de cada módulo asignado. Solo se puede comprar lo que tiene card.</p>
+        <div class="mx-grid" id="mx-cards"><p class="attr-empty-state">Elegí un producto para ver sus combinaciones.</p></div>
       </div>
     </div>
   </main>
@@ -145,6 +122,17 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   .mx-card { background: rgba(31,31,31,.3); border: 1px solid rgba(62,72,80,.2); padding: 16px; }
   .mx-card h3 { margin: 0 0 2px; font-size: 18px; color: var(--on-surface); }
   .mx-card .mono { font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant); }
+  .mx-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .mx-cfg-card--inactive { opacity: .65; }
+  .mx-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; padding-bottom: 8px; border-bottom: 1px solid rgba(62,72,80,.2); }
+  .mx-exists { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--on-surface); cursor: pointer; }
+  .mx-exists input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; }
+  .mx-stock { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+  .mx-stock .form-input--sm { width: 110px; }
+  .mx-hint { font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant); opacity: .8; }
+  .mx-card--new { border-style: dashed; }
+  .mx-new-fields { display: grid; gap: 8px; margin: 10px 0; }
+  .mx-new-field { display: grid; gap: 4px; }
   .mx-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(62,72,80,.2); }
   .mx-final { font-family: var(--font-mono); color: var(--tertiary); font-weight: 700; }
   .mx-preview { margin-top: 12px; background: rgba(0,0,0,.4); border: 1px dashed rgba(62,72,80,.3); padding: 12px; font-size: 13px; color: var(--on-surface-variant); }
@@ -169,10 +157,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
 <script>
   import { getApiUrl } from '../../lib/api-url';
   import {
-    activeTiers, finalPrice, selectedModifier, validateNewVolume,
-    configurationStatus, enumerateValueTuples, getConfigurationCoverage,
-    indexConfigurations, parseStockInput,
-    type VolumeTier, type VolumeModifier, type ProductConfiguration, type ValueTuple,
+    activeTiers, configurationCards, configurationKey, configurationTierPrices,
+    configurationTitle, getConfigurationCoverage, normalizeExplicitTiers,
+    parseStockInput, validateNewVolume,
+    type ConfigurationCardModel, type ExplicitTier, type VolumeTier,
+    type VolumeModifier, type ProductConfiguration,
   } from '../../lib/attribute-volume-matrix';
 
   const API_URL = getApiUrl();
@@ -183,17 +172,15 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   let allModules: any[] = [];
   let tiers: VolumeTier[] = [];
   let overrides: VolumeModifier[] = [];
-  let apiAvailable = true;
   let pickerModuleId = '';
-  // F1 C7: combinaciones declaradas (mundo cerrado). `configsAvailable`
-  // distingue "producto viejo sin declarar" de "endpoint no disponible".
+  // F1 (S1): una card por combinación DECLARADA (`product_configuration`).
+  // `configsAvailable` distingue "todavía no hay combinaciones" de
+  // "endpoint no disponible".
   let configs: ProductConfiguration[] = [];
   let configsAvailable = false;
-  let configTuples: ValueTuple[] = [];
-  let configIndex = new Map<string, ProductConfiguration>();
-  // Borrador: nada toca el server hasta "Guardar". Clave ov:<valueId>:<qty>
-  // (price null = volver al global) o base:<tierId>.
-  let draft = new Map<string, { kind: 'ov', valueId: string, qty: number, price: number | null } | { kind: 'base', tierId: string, qty: number, price: number }>();
+  // Precio FINAL explícito por (combinación, volumen) — contrato B1
+  // (`config_tier_price`): clave = id de configuración.
+  let configTiers = new Map<string, ExplicitTier[]>();
 
   function esc(s: unknown): string {
     const d = document.createElement('div');
@@ -216,7 +203,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   }
 
   function paintCoverage() {
-    paintDraft();
     const b = $('mx-coverage');
     if (!b) return;
     // F1 C7: cobertura = combinaciones declaradas ACTIVAS contra el producto
@@ -244,7 +230,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     const hidden = cov.missing - cov.undeclared.length;
     const head = legacy
       ? (configsAvailable
-          ? 'Este producto todavía no tiene combinaciones declaradas: la cobertura usa las reglas viejas (allowlists). Declaradas abajo.'
+          ? 'Este producto todavía no tiene combinaciones declaradas: la cobertura usa las reglas viejas (allowlists).'
           : 'El backend de combinaciones no respondió: la cobertura usa las reglas viejas (allowlists).')
       : 'Cobertura = combinaciones declaradas y activas contra todas las combinaciones posibles del producto.';
     b.title = cov.missing > 0
@@ -255,7 +241,6 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   async function loadAll() {
     if (!productId) return;
     err('');
-    draft.clear();
     try {
       const [aRes, mRes, tRes, cRes] = await Promise.all([
         fetch(`${API_URL}/api/admin/products/${productId}/attributes`, { credentials: 'include' }),
@@ -281,46 +266,50 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       const cfgJson: any = cRes.ok ? await cRes.json().catch(() => ({})) : {};
       configs = Array.isArray(cfgJson?.data) ? cfgJson.data : [];
       syncLegacyEditor();
+      await loadConfigTiers();
       await loadOverrides();
       renderModules();
       renderVols();
       renderCards();
-      renderConfigs();
     } catch { err('Error cargando la matriz del producto.'); }
   }
 
+  /**
+   * Overrides viejos por (valor, volumen) de `attribute_volume_price`. Ya no
+   * se editan en la UI (el precio final por combinación es la autoridad, B1),
+   * pero la fórmula calculada los sigue honrando para no cambiar precios de
+   * datos existentes.
+   */
   async function loadOverrides() {
     try {
       const res = await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, { credentials: 'include' });
-      if (!res.ok) { overrides = []; apiAvailable = false; renderCards(); return; }
+      if (!res.ok) { overrides = []; return; }
       const data = await res.json().catch(() => []);
       const rows = Array.isArray(data) ? data : (data?.volume_modifiers ?? data?.data ?? []);
       overrides = rows;
-      apiAvailable = true;
-    } catch { overrides = []; apiAvailable = false; }
-    renderCards();
+    } catch { overrides = []; }
   }
 
-  function stagedMod(valueId: string, tierQty: number, global: number): number {
-    const d = draft.get(`ov:${valueId}:${tierQty}`);
-    if (d && d.kind === 'ov') return d.price === null ? global : d.price;
-    return selectedModifier(valueId, tierQty, global, overrides);
-  }
-  function stagedBase(t: any): number {
-    const d = draft.get(`base:${t.id}`);
-    if (d && d.kind === 'base') return d.price;
-    return t.price;
-  }
-  function modOf(valueId: string, tierQty: number, global: number): number {
-    return stagedMod(valueId, tierQty, global);
-  }
-  function draftCount(): number { return draft.size; }
-  function paintDraft() {
-    const save = $('mx-save') as HTMLButtonElement;
-    const disc = $('mx-discard') as HTMLButtonElement;
-    const n = draftCount();
-    if (save) { save.disabled = n === 0; save.textContent = n === 0 ? 'Guardar' : `Guardar (${n})`; }
-    if (disc) disc.hidden = n === 0;
+  /**
+   * Precios explícitos de cada combinación (contrato B1: GET
+   * `.../configurations/:configId/tiers` → `{data:[{min_quantity, price}]}`).
+   * Si el endpoint no responde, cae al agregado `explicit_tiers` del bake.
+   */
+  async function loadConfigTiers(): Promise<void> {
+    configTiers = new Map();
+    await Promise.all(configs.map(async (cfg) => {
+      const id = String(cfg.id);
+      let rows: ExplicitTier[] | null = null;
+      try {
+        const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}/tiers`, { credentials: 'include' });
+        if (res.ok) {
+          const d: any = await res.json().catch(() => ({}));
+          const data = Array.isArray(d?.data) ? d.data : (Array.isArray(d) ? d : []);
+          rows = normalizeExplicitTiers(data);
+        }
+      } catch { /* fallback al agregado del bake */ }
+      configTiers.set(id, rows ?? normalizeExplicitTiers((cfg as any).explicit_tiers));
+    }));
   }
 
   function renderModules() {
@@ -441,8 +430,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   function mxValuesOf(moduleId: string): any[] {
     return (modules.find((m: any) => m.module_id === moduleId)?.values || []);
   }
-  // Dependencias (legado, C10 las retira) se editan dentro de cada card vía
-  // legacyBlock → depEditorFor.
+  // Dependencias (legado, C10 las retira) se editan en el lateral Atributos
+  // vía renderLegacyValues → depEditorFor.
   function mxRowsFor(parentValueId: string, childModuleId: string): any[] {
     return allDeps.filter((d: any) => d.parent_value_id === parentValueId && d.child_module_id === childModuleId);
   }
@@ -540,13 +529,36 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     }
     return lines.length === 0 ? '' : `<div class="mx-depnote">${lines.map((o) => `<div>🔗 ${o} <span class="sub">(se cambia en su card)</span></div>`).join('')}</div>`;
   }
-  /** Editor viejo de exclusiones por variedad. Solo para productos LEGACY:
-   *  con ≥1 fila de configuración declarada se retira por completo (C10). */
-  function legacyBlock(moduleId: string, valueId: string, label: string): string {
+  /**
+   * Editor viejo de exclusiones por variedad (legacy). Vive en el lateral
+   * Atributos y SOLO se muestra si el producto no tiene ninguna combinación
+   * declarada (0 cards): con ≥1 fila, la autoridad es la tabla de
+   * combinaciones y el editor se retira por completo (C10).
+   */
+  /** Un bloque de exclusiones legacy por valor (solo productos legacy). */
+  function legacyPerValueBlock(moduleId: string, valueId: string, label: string): string {
     if (configs.length > 0) return '';
     const html = depEditorFor(moduleId, valueId, label) + incomingNoteFor(moduleId, valueId);
     if (!html) return '';
-    return `<details class="mx-legacy mx-legacy-inline"><summary>Legado · exclusiones de esta variedad</summary>${html}</details>`;
+    return `<details class="mx-legacy mx-legacy-inline"><summary>Legado · exclusiones de ${esc(label)}</summary>${html}</details>`;
+  }
+  function renderLegacyValues() {
+    const box = $('mx-legacy-values');
+    if (!box) return;
+    if (configs.length > 0) { box.innerHTML = ''; box.hidden = true; return; }
+    const blocks = valuesFlat()
+      .map((v: any) => legacyPerValueBlock(String(v.module_id), String(v.id), String(v.label)))
+      .join('');
+    box.innerHTML = blocks;
+    box.hidden = blocks === '';
+    wireDepToggles(box);
+  }
+  function wireDepToggles(scope: HTMLElement) {
+    scope.querySelectorAll('[data-dep]').forEach((b) => b.addEventListener('click', async () => {
+      const [pm, pv, cm, cv] = (b as HTMLElement).dataset.dep!.split('|');
+      const on = (b as HTMLElement).getAttribute('aria-pressed') !== 'true';
+      await toggleCell(pm, pv, cm, cv, on);
+    }));
   }
   /**
    * C10: el editor viejo de dependencias solo existe para productos legacy. En
@@ -563,6 +575,29 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     legacyEditorVisible = !shouldHide;
     return changed;
   }
+
+  /** Valores asignados al producto como `ModifierValue` (con los overrides
+   *  viejos por volumen, que la fórmula calculada sigue honrando). */
+  function modifierValuesFor(valueIds: string[]): any[] {
+    const flat = valuesFlat();
+    return (valueIds || [])
+      .map((id) => flat.find((v: any) => String(v.id) === String(id)))
+      .filter(Boolean)
+      .map((v: any) => ({
+        value_id: String(v.id),
+        price_modifier: Number(v.price_modifier) || 0,
+        volume_modifiers: overrides.filter((o) => String(o.value_id) === String(v.id)),
+      }));
+  }
+
+  const CFG_STATUS_LABEL: Record<string, string> = {
+    active: 'activa',
+    sold_out: 'sin stock',
+    inactive: 'desactivada',
+  };
+
+  /** Lateral Volumen: cantidades + precio BASE editable (único lugar de la
+   *  base). Se guarda al instante con el endpoint de precios del producto. */
   async function renderVols() {
     const box = $('mx-vols');
     if (!box) return;
@@ -571,9 +606,25 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ? '<p class="attr-empty-state">Sin volúmenes: creá el primero abajo.</p>'
       : at.map((t: any) => `<div class="mx-volrow">
           <span><b>${t.min_quantity}u</b></span>
-          <span class="sub">(precio en cards)</span>
+          <input type="number" min="1" class="form-input form-input--sm" style="text-align:right" value="${Number(t.price) || 0}" data-base="${escId(String(t.id))}" title="Precio base unitario desde ${t.min_quantity}u: reemplaza el precio base del producto. Los extras se suman encima." aria-label="Precio base unitario desde ${t.min_quantity}u" />
           <button type="button" class="btn btn--danger btn--sm" data-delvol="${escId(String(t.id))}:${t.min_quantity}" aria-label="Quitar volumen ${t.min_quantity}u">×</button>
         </div>`).join('');
+    box.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', async () => {
+      const tid = (inp as HTMLElement).dataset.base!;
+      const t = tiers.find((x: any) => String(x.id) === tid);
+      if (!t) return;
+      const p = parseInt((inp as HTMLInputElement).value, 10);
+      if (!Number.isFinite(p) || p <= 0) { err('Precio base inválido (> 0).'); renderVols(); return; }
+      err('');
+      const res = await fetch(`${API_URL}/api/products/${productId}/prices/${tid}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ minQuantity: t.min_quantity, price: p, isActive: true }),
+      });
+      if (!res.ok) err('No se pudo guardar el precio base del volumen.');
+      else t.price = p;
+      renderVols();
+      renderCards();
+    }));
     box.querySelectorAll('[data-delvol]').forEach((b) => b.addEventListener('click', async () => {
       const [tid, q] = (b as HTMLElement).dataset.delvol!.split(':');
       if (activeTiers(tiers).length <= 1) { err('Necesitás al menos 1 volumen.'); return; }
@@ -584,216 +635,242 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     paintCoverage();
   }
 
+  /** Filas de precio final de una card: una por volumen activo. El input
+   *  vacío significa "usá el calculado" (base del volumen + extras). */
+  function tierRowsHtml(card: ConfigurationCardModel): string {
+    if (activeTiers(tiers).length === 0) {
+      return '<p class="attr-empty-state">Creá al menos un volumen en el lateral para poner precios.</p>';
+    }
+    const rows = configurationTierPrices(
+      tiers,
+      modifierValuesFor(card.value_ids),
+      configTiers.get(String(card.config.id)) ?? []
+    );
+    return rows.map((row) => {
+      const hint = [ `base ${fmt(row.base)}` ];
+      if (row.extras > 0) hint.push(`extras ${fmt(row.extras)}`);
+      const placeholder = row.computed > 0 ? String(row.computed) : 'calculado';
+      const value = row.explicit !== null ? String(row.explicit) : '';
+      return `<div class="mx-row">
+        <span class="mono">${row.min_quantity}u ·</span>
+        <input type="number" min="1" class="form-input form-input--sm" style="width:120px;text-align:right" value="${value}" placeholder="${placeholder}" data-cfg-tier="${esc(String(card.config.id))}|${row.min_quantity}" title="Precio final de esta combinación desde ${row.min_quantity}u. Vacío = calculado (${fmt(row.computed)})." aria-label="Precio final de ${esc(card.title)} desde ${row.min_quantity}u" />
+        <span class="mx-hint">(${hint.join(' + ')})</span>
+      </div>`;
+    }).join('');
+  }
+
+  /** Card "+ Nueva combinación": un select por módulo asignado con valores. */
+  function newConfigCardHtml(): string {
+    if (!productId) return '';
+    const withValues = modules.filter((m: any) => (m.values || []).length > 0);
+    if (withValues.length === 0) return '';
+    const missing = modules.length - withValues.length;
+    const selects = withValues.map((m: any) => `
+      <label class="mx-new-field">
+        <span class="label-sm">${esc(m.module_name)}</span>
+        <select class="form-select body-md" data-new-config-mod="${esc(String(m.module_id))}">
+          <option value="">Elegí ${esc(m.module_name)}…</option>
+          ${(m.values || []).map((v: any) => `<option value="${esc(String(v.id))}">${esc(v.label)}</option>`).join('')}
+        </select>
+      </label>`).join('');
+    return `<article class="mx-card mx-card--new" id="mx-new-config">
+      <h3>+ Nueva combinación</h3>
+      <p class="sub" style="font-size:12px">Elegí un valor de cada módulo asignado. La card aparece con el precio calculado y después podés fijar el precio final de cada volumen.</p>
+      ${missing > 0 ? `<p class="sub mx-hint">Faltan valores en ${missing} módulo(s): asigná al menos uno en el lateral (Atributos) para poder crear combinaciones completas.</p>` : ''}
+      <div class="mx-new-fields">${selects}</div>
+      <button type="button" class="btn btn--primary btn--sm" data-new-config-create${missing > 0 ? ' disabled' : ''}>Crear combinación</button>
+    </article>`;
+  }
+
+  /** Una card por combinación declarada (el mundo determinista, S1). */
   function renderCards() {
     const grid = $('mx-cards');
     if (!grid) return;
-    const at = activeTiers(tiers);
     const vals = valuesFlat();
     const title = $('mx-cards-title');
-    if (title) title.textContent = `${vals.length} variedades × ${at.length} volúmenes = ${vals.length * at.length} precios`;
-    if (vals.length === 0 || at.length === 0) {
-      grid.innerHTML = '<p class="attr-empty-state">Faltan variedades o volúmenes.</p>';
+    if (title) title.textContent = 'Combinaciones que se venden';
+    if (!productId) {
+      grid.innerHTML = '<p class="attr-empty-state">Elegí un producto para ver sus combinaciones.</p>';
       paintCoverage();
       return;
     }
-    grid.innerHTML = vals.map((v: any, i: number) => {
-      const gm = Number(v.price_modifier) || 0;
-      const gmText = gm === 0 ? 'sin extra global' : `global +${fmt(gm)}`;
+    const cards = configurationCards(configs, vals);
+    if (title) {
+      title.textContent = cards.length === 0
+        ? 'Combinaciones que se venden'
+        : cards.length === 1
+          ? '1 combinación'
+          : `${cards.length} combinaciones`;
+    }
+    const body = cards.map((card) => {
+      const id = String(card.config.id);
+      const stock = card.config.stock !== null && card.config.stock !== undefined ? String(card.config.stock) : '';
+      const inactive = card.status === 'inactive';
       return `
-      <article class="mx-card">
-        <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
-          <div><h3>${esc(v.module_name || '')}: ${esc(v.label)}</h3>
-          <p class="mono" title="Extra que suma esta variedad en todos los volúmenes. Se edita en el lateral (Atributos).">${gmText}</p></div>
-          <button type="button" class="btn btn--danger btn--sm" data-delvar="${escId(String(v.module_id))}:${escId(String(v.id))}" title="Quitar esta variedad del producto" aria-label="Quitar variedad ${esc(v.label)}">×</button>
+      <article class="mx-card mx-cfg-card${inactive ? ' mx-cfg-card--inactive' : ''}">
+        <div class="mx-card-head">
+          <h3>${esc(card.title)}</h3>
+          <span class="mx-cfg-pill mx-cfg-pill--${card.status}">${CFG_STATUS_LABEL[card.status] ?? card.status}</span>
         </div>
-        ${at.map((t) => {
-          const dk = `ov:${String(v.id)}:${t.min_quantity}`;
-          const dd = draft.get(dk);
-          const ov = dd
-            ? (dd.kind === 'ov' && dd.price !== null ? { price_modifier: dd.price } : null)
-            : overrides.find((o) => o.value_id === v.id && o.min_quantity === t.min_quantity);
-          const cur = ov ? (ov as any).price_modifier : '';
-          return `<div class="mx-row">
-            <span class="mono">${t.min_quantity}u ·</span>
-            <input type="number" class="form-input form-input--sm${draft.has(`base:${String(t.id)}`) ? ' mx-dirty' : ''}" style="width:96px;text-align:right" value="${stagedBase(t)}" data-base="${escId(String(t.id))}" title="Precio unitario desde ${t.min_quantity}u: reemplaza el precio base del producto." aria-label="Precio unitario desde ${t.min_quantity}u (reemplaza la base)" />
-            <span class="sub" style="font-size:12px" title="Extra que suma esta variedad en este volumen. Vacío = usa el global.">+ extra</span>
-            <input type="number" class="form-input form-input--sm${draft.has(`ov:${String(v.id)}:${t.min_quantity}`) ? ' mx-dirty' : ''}" style="width:96px;text-align:right" value="${cur}" placeholder="global" title="Extra de ${esc(v.label)} en ${t.min_quantity}u. Vacío = usa el global." data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} extra en ${t.min_quantity}u, vacío usa el global" />
-          </div>`;
-        }).join('')}
-        <div class="mx-preview">Vista tienda → <b>${esc(v.label)}</b>: ${at.map((t) => {
-          const unit = finalPrice(stagedBase(t), modOf(String(v.id), t.min_quantity, Number(v.price_modifier) || 0));
-          return `${t.min_quantity}u <span class="mx-final">${fmt(unit)}</span>`;
-        }).join(' · ')}</div>
-        ${legacyBlock(String(v.module_id), String(v.id), String(v.label))}
+        <div class="mx-card-actions">
+          <label class="mx-exists"><input type="checkbox" checked data-cfg-exists="${esc(id)}" aria-label="Existe: ${esc(card.title)}" /> Existe</label>
+          <button type="button" class="btn btn--secondary btn--sm" data-cfg-toggle="${esc(id)}">${inactive ? 'Activar' : 'Desactivar'}</button>
+          <label class="mx-stock"><span class="label-sm">Stock</span><input type="number" min="0" step="1" class="form-input form-input--sm" value="${esc(stock)}" placeholder="sin control" data-cfg-stock="${esc(id)}" title="Unidades disponibles. Vacío = sin control de cantidad (nunca se agota)." aria-label="Stock de ${esc(card.title)}" /></label>
+        </div>
+        ${tierRowsHtml(card)}
       </article>`;
     }).join('');
-    grid.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', async () => {
-      const [mid, vid] = (b as HTMLElement).dataset.delvar!.split(':');
-      if (!confirm('¿Quitar esta variedad del producto?')) return;
-      await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, { method: 'DELETE', credentials: 'include' });
-      await loadAll();
-    }));
-    grid.querySelectorAll('[data-dep]').forEach((b) => b.addEventListener('click', async () => {
-      const [pm, pv, cm, cv] = (b as HTMLElement).dataset.dep!.split('|');
-      const on = (b as HTMLElement).getAttribute('aria-pressed') !== 'true';
-      await toggleCell(pm, pv, cm, cv, on);
-    }));
-    grid.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', () => {
-      const tid = (inp as HTMLElement).dataset.base!;
-      const t = tiers.find((x: any) => String(x.id) === tid);
-      const p = parseInt((inp as HTMLInputElement).value, 10);
-      if (!t || !Number.isFinite(p) || p <= 0) { err('Precio unitario inválido.'); renderVols(); renderCards(); return; }
-      draft.set(`base:${tid}`, { kind: 'base', tierId: tid, qty: t.min_quantity, price: p });
-      renderVols(); renderCards();
-    }));
-    grid.querySelectorAll('[data-cell]').forEach((inp) => inp.addEventListener('change', () => {
-      const [vid, q] = (inp as HTMLElement).dataset.cell!.split(':');
-      const qty = Number(q);
-      const raw = (inp as HTMLInputElement).value;
-      if (raw === '') {
-        draft.set(`ov:${vid}:${qty}`, { kind: 'ov', valueId: vid, qty, price: null });
-      } else {
-        const pm = parseInt(raw, 10);
-        if (!Number.isFinite(pm)) { err('Override inválido.'); return; }
-        draft.set(`ov:${vid}:${qty}`, { kind: 'ov', valueId: vid, qty, price: pm });
-      }
+    const empty = vals.length === 0
+      ? '<p class="attr-empty-state">Asigná módulos y valores en el lateral (Atributos) para poder crear combinaciones.</p>'
+      : cards.length === 0
+        ? '<p class="attr-empty-state">Todavía no hay combinaciones declaradas: creá la primera con la card de abajo.</p>'
+        : '';
+    const offline = !configsAvailable && vals.length > 0
+      ? '<p class="sub mx-hint">No se pudo cargar el backend de combinaciones: crear, editar o borrar no va a guardar hasta que responda <code>/configurations</code>.</p>'
+      : '';
+    grid.innerHTML = offline + body + empty + newConfigCardHtml();
+
+    grid.querySelectorAll('[data-cfg-exists]').forEach((el) => el.addEventListener('change', async () => {
+      const cfg = configs.find((c) => String(c.id) === (el as HTMLElement).dataset.cfgExists);
+      if (!cfg) return;
+      if ((el as HTMLInputElement).checked) { renderCards(); return; }
+      const label = configurationTitle(cfg.value_ids, valuesFlat());
+      if (!confirm(`¿Borrar la combinación "${label}"? Deja de existir en la tienda.`)) { renderCards(); return; }
+      err('');
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}`, { method: 'DELETE', credentials: 'include' });
+      if (!res.ok) err('No se pudo borrar la combinación.');
+      await reloadConfigs();
       renderCards();
     }));
-    paintCoverage();
-  }
 
-  /** Recarga las combinaciones declaradas. Devuelve true si cambió la
-   *  visibilidad del editor legado (las cards hay que re-renderizarlas). */
-  async function loadConfigs(): Promise<boolean> {
-    if (!productId) { configs = []; configsAvailable = false; return syncLegacyEditor(); }
-    try {
-      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations`, { credentials: 'include' });
-      if (!res.ok) { configs = []; configsAvailable = false; return syncLegacyEditor(); }
-      const d = await res.json().catch(() => ({} as any));
-      configs = Array.isArray((d as any)?.data) ? (d as any).data : [];
-      configsAvailable = true;
-    } catch { configs = []; configsAvailable = false; }
-    return syncLegacyEditor();
-  }
-
-  const CFG_STATUS_LABEL: Record<string, string> = { active: 'activa', sold_out: 'sin stock', inactive: 'inactiva' };
-
-  /**
-   * F1 C7: tabla del producto cartesiano. Cada fila es una combinación
-   * declarable; el tilde declara/borra (POST/DELETE), el botón desactiva o
-   * re-activa (PUT toggle) y el input de stock guarda al instante (PUT stock).
-   */
-  function renderConfigs() {
-    const body = $('mx-configs-body');
-    const badge = $('mx-config-count');
-    if (!body) return;
-    if (!productId) {
-      body.innerHTML = '<tr><td colspan="5" class="attr-empty-state">Elegí un producto para ver sus combinaciones.</td></tr>';
-      if (badge) badge.textContent = '—';
-      return;
-    }
-    const en = enumerateValueTuples(valuesFlat());
-    configTuples = en.tuples;
-    configIndex = indexConfigurations(configs);
-    if (configTuples.length === 0) {
-      body.innerHTML = '<tr><td colspan="5" class="attr-empty-state">Asigná variedades al producto para declarar combinaciones.</td></tr>';
-      if (badge) badge.textContent = '0';
-      return;
-    }
-    let active = 0;
-    let declared = 0;
-    const rows = configTuples.map((tuple, i) => {
-      const cfg = configIndex.get(tuple.key);
-      const status = cfg ? configurationStatus(cfg) : null;
-      if (cfg) declared++;
-      if (status === 'active' || status === 'sold_out') active++;
-      const label = tuple.labels.join(' + ');
-      const stock = cfg && cfg.stock !== null && cfg.stock !== undefined ? String(cfg.stock) : '';
-      const action = !cfg
-        ? '<span class="sub" style="font-size:11px">—</span>'
-        : status === 'inactive'
-          ? `<button type="button" class="btn btn--secondary btn--sm" data-cfg-activate="${i}">Activar</button>`
-          : `<button type="button" class="btn btn--secondary btn--sm" data-cfg-deactivate="${i}">Desactivar</button>`;
-      return `<tr class="mx-cfg-row${status ? ` mx-cfg-row--${status}` : ' is-undeclared'}">
-        <th scope="row">${esc(label)}</th>
-        <td><input type="checkbox" data-cfg-check="${i}"${cfg ? ' checked' : ''} aria-label="Existe: ${esc(label)}" /></td>
-        <td><input type="number" min="0" step="1" class="form-input form-input--sm" value="${esc(stock)}" placeholder="sin control" data-cfg-stock="${i}"${cfg ? '' : ' disabled'} aria-label="Stock de ${esc(label)}" /></td>
-        <td><span class="mx-cfg-pill mx-cfg-pill--${status ?? 'none'}">${status ? CFG_STATUS_LABEL[status] : 'no existe'}</span></td>
-        <td>${action}</td>
-      </tr>`;
-    });
-    body.innerHTML = rows.join('') +
-      (en.truncated ? `<tr><td colspan="5" class="sub" style="font-size:12px">Hay demasiadas combinaciones: se muestran las primeras ${configTuples.length}. Reducí valores asignados para verlas todas.</td></tr>` : '');
-    if (badge) {
-      badge.textContent = `${active}/${configTuples.length} activas`;
-      badge.title = `${declared} declarada(s) · ${active} activa(s) (lo que ve la tienda) · ${configTuples.length - declared} sin declarar`;
-    }
-    if (!configsAvailable) {
-      body.innerHTML += '<tr><td colspan="5" class="sub" style="font-size:12px">No se pudo cargar el backend de combinaciones: las tildes y el stock no van a guardar hasta que responda el endpoint <code>/configurations</code>.</td></tr>';
-    }
-
-    body.querySelectorAll('[data-cfg-check]').forEach((el) => el.addEventListener('change', async () => {
-      const i = Number((el as HTMLElement).dataset.cfgCheck);
-      const tuple = configTuples[i];
-      if (!tuple) return;
-      const cfg = configIndex.get(tuple.key);
-      const want = (el as HTMLInputElement).checked;
-      err('');
-      if (want && !cfg) {
-        const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-          body: JSON.stringify({ value_ids: tuple.value_ids }),
-        });
-        if (!res.ok) {
-          const e = await res.json().catch(() => ({} as any));
-          err((e as any)?.error || 'No se pudo declarar la combinación.');
-        }
-      } else if (!want && cfg) {
-        const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}`, {
-          method: 'DELETE', credentials: 'include',
-        });
-        if (!res.ok) err('No se pudo borrar la combinación declarada.');
-      }
-      if (await loadConfigs()) renderCards();
-      renderConfigs();
-      paintCoverage();
-    }));
-
-    body.querySelectorAll('[data-cfg-stock]').forEach((el) => el.addEventListener('change', async () => {
-      const i = Number((el as HTMLElement).dataset.cfgStock);
-      const tuple = configTuples[i];
-      const cfg = tuple ? configIndex.get(tuple.key) : undefined;
+    grid.querySelectorAll('[data-cfg-toggle]').forEach((btn) => btn.addEventListener('click', async () => {
+      const cfg = configs.find((c) => String(c.id) === (btn as HTMLElement).dataset.cfgToggle);
       if (!cfg) return;
-      const parsed = parseStockInput((el as HTMLInputElement).value);
-      err('');
-      if (!parsed.ok) { err(parsed.error); renderConfigs(); return; }
-      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}/stock`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ stock: parsed.stock }),
-      });
-      if (!res.ok) err('No se pudo guardar el stock (entero ≥ 0 o vacío).');
-      if (await loadConfigs()) renderCards();
-      renderConfigs();
-      paintCoverage();
-    }));
-
-    body.querySelectorAll('[data-cfg-activate], [data-cfg-deactivate]').forEach((el) => el.addEventListener('click', async () => {
-      const btn = el as HTMLElement;
-      const on = btn.dataset.cfgActivate !== undefined;
-      const i = Number(on ? btn.dataset.cfgActivate : btn.dataset.cfgDeactivate);
-      const tuple = configTuples[i];
-      const cfg = tuple ? configIndex.get(tuple.key) : undefined;
-      if (!cfg) return;
+      const on = !(cfg.is_active === 1 || cfg.is_active === true);
       err('');
       const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({ is_active: on }),
       });
       if (!res.ok) err('No se pudo cambiar el estado de la combinación.');
-      if (await loadConfigs()) renderCards();
-      renderConfigs();
-      paintCoverage();
+      await reloadConfigs();
+      renderCards();
     }));
+
+    grid.querySelectorAll('[data-cfg-stock]').forEach((el) => el.addEventListener('change', async () => {
+      const cfg = configs.find((c) => String(c.id) === (el as HTMLElement).dataset.cfgStock);
+      if (!cfg) return;
+      const parsed = parseStockInput((el as HTMLInputElement).value);
+      err('');
+      if (!parsed.ok) { err(parsed.error); renderCards(); return; }
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}/stock`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ stock: parsed.stock }),
+      });
+      if (!res.ok) err('No se pudo guardar el stock (entero ≥ 0 o vacío).');
+      await reloadConfigs();
+      renderCards();
+    }));
+
+    grid.querySelectorAll('[data-cfg-tier]').forEach((el) => el.addEventListener('change', async () => {
+      const raw = (el as HTMLElement).dataset.cfgTier || '';
+      const sep = raw.lastIndexOf('|');
+      const cfgId = raw.slice(0, sep);
+      const qty = Number(raw.slice(sep + 1));
+      const cfg = configs.find((c) => String(c.id) === cfgId);
+      if (!cfg) return;
+      const text = (el as HTMLInputElement).value.trim();
+      err('');
+      let res: Response;
+      if (text === '') {
+        // Vaciar = volver al precio calculado (borra el override B1).
+        res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}/tiers`, {
+          method: 'DELETE', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ min_quantity: qty }),
+        });
+      } else {
+        const price = parseInt(text, 10);
+        if (!Number.isFinite(price) || price <= 0) {
+          err('Precio final inválido (> 0). Dejalo vacío para usar el calculado.');
+          renderCards();
+          return;
+        }
+        res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations/${cfg.id}/tiers`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ min_quantity: qty, price }),
+        });
+      }
+      if (!res.ok) { err('No se pudo guardar el precio de la combinación.'); renderCards(); return; }
+      await reloadConfigs();
+      renderCards();
+    }));
+
+    const create = grid.querySelector('[data-new-config-create]');
+    create?.addEventListener('click', async () => {
+      err('');
+      const sels = [...grid.querySelectorAll('[data-new-config-mod]')] as HTMLSelectElement[];
+      if (sels.length === 0) return;
+      const valueIds: string[] = [];
+      for (const sel of sels) {
+        if (!sel.value) { err('Elegí un valor en cada módulo.'); return; }
+        valueIds.push(sel.value);
+      }
+      const key = configurationKey(valueIds);
+      if (configs.some((c) => configurationKey(c.value_ids) === key)) {
+        err('Esa combinación ya existe: editá su card.');
+        return;
+      }
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ value_ids: valueIds }),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({} as any));
+        err((e as any)?.error || 'No se pudo crear la combinación.');
+        return;
+      }
+      await reloadConfigs();
+      renderCards();
+    });
+
+    renderLegacyValues();
+    paintCoverage();
+  }
+
+  /**
+   * Recarga las combinaciones declaradas + sus precios explícitos (B1).
+   * Devuelve true si cambió la visibilidad del editor legacy (0 cards ↔ ≥1).
+   */
+  async function loadConfigs(): Promise<boolean> {
+    if (!productId) {
+      configs = [];
+      configsAvailable = false;
+      configTiers = new Map();
+      return syncLegacyEditor();
+    }
+    try {
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations`, { credentials: 'include' });
+      if (!res.ok) {
+        configs = [];
+        configsAvailable = false;
+        configTiers = new Map();
+        return syncLegacyEditor();
+      }
+      const d = await res.json().catch(() => ({} as any));
+      configs = Array.isArray((d as any)?.data) ? (d as any).data : [];
+      configsAvailable = true;
+    } catch {
+      configs = [];
+      configsAvailable = false;
+    }
+    const changed = syncLegacyEditor();
+    await loadConfigTiers();
+    return changed;
+  }
+
+  /** Recarga tras cualquier cambio y conserva el guard del editor legacy. */
+  async function reloadConfigs(): Promise<void> {
+    if (await loadConfigs()) renderCards();
   }
 
   async function openPicker(moduleId: string) {
@@ -871,49 +948,9 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       selectTab('vol');
       await loadAll();
     });
-    $('mx-save')?.addEventListener('click', async () => {
-      const entries = [...draft.entries()];
-      if (!entries.length) return;
-      const btn = $('mx-save') as HTMLButtonElement;
-      btn.disabled = true;
-      btn.textContent = 'Guardando…';
-      err('');
-      let fails = 0;
-      for (const [key, d] of entries) {
-        try {
-          let ok = false;
-          if (d.kind === 'ov') {
-            const res = d.price === null
-              ? await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
-                  method: 'DELETE', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-                  body: JSON.stringify({ value_id: d.valueId, min_quantity: d.qty }),
-                })
-              : await fetch(`${API_URL}/api/admin/products/${productId}/volume-modifiers`, {
-                  method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-                  body: JSON.stringify({ value_id: d.valueId, min_quantity: d.qty, price_modifier: d.price }),
-                });
-            ok = res.ok;
-          } else {
-            const t = tiers.find((x: any) => String(x.id) === d.tierId);
-            if (!t) { fails++; continue; }
-            const res = await fetch(`${API_URL}/api/products/${productId}/prices/${d.tierId}`, {
-              method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-              body: JSON.stringify({ minQuantity: t.min_quantity, price: d.price, isActive: true }),
-            });
-            ok = res.ok;
-          }
-          if (ok) draft.delete(key);
-          else fails++;
-        } catch { fails++; }
-      }
-      if (fails > 0) err(`Se guardaron ${entries.length - fails} de ${entries.length} cambios (${fails} fallaron, quedan en borrador).`);
-      await loadAll();
-    });
-    $('mx-discard')?.addEventListener('click', () => { loadAll(); });
-    $('mx-configs-reload')?.addEventListener('click', async () => {
-      if (await loadConfigs()) renderCards();
-      renderConfigs();
-      paintCoverage();
+    $('mx-cards-reload')?.addEventListener('click', async () => {
+      await reloadConfigs();
+      renderCards();
     });
     $('mx-dep-pmod')?.addEventListener('change', async (e) => {
       const mid = (e.target as HTMLSelectElement).value;

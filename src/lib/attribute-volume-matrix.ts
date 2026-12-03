@@ -506,6 +506,178 @@ export function getConfigurationCoverage(
   };
 }
 
+/* ─── F1 (S2/S5): precio final por combinación × volumen ──────────────
+ *
+ * Contrato B1: `config_tier_price` guarda el precio FINAL de una
+ * combinación declarada en un volumen. La fila explícita
+ * (`GET/PUT/DELETE .../configurations/:configId/tiers`) tiene prioridad;
+ * sin fila, el precio se calcula con la fórmula vigente
+ * (`unit = tier + Σ extras`). Nunca un 0 de relleno: una fila inválida no
+ * existe para la UI. */
+
+/** Fila explícita de `config_tier_price`: precio final de la combinación
+ *  en ese volumen (reemplaza el cálculo, no se le suma nada). */
+export interface ExplicitTier {
+  min_quantity: number;
+  price: number;
+}
+
+/**
+ * Normaliza `explicit_tiers` (respuesta B1, agregado del bake, JSON string
+ * de un proxy o basura). Solo sobreviven filas con cantidad entera > 0 y
+ * precio finito > 0 (S5: nada de ceros); en duplicados gana la última.
+ * Orden ascendente por cantidad. Nunca lanza.
+ */
+export function normalizeExplicitTiers(raw: unknown): ExplicitTier[] {
+  let parsed: unknown = raw;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+
+  const byQty = new Map<number, number>();
+  for (const row of parsed) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as Record<string, unknown>;
+    const qty = Number(r.min_quantity);
+    const price = Number(r.price);
+    if (!Number.isInteger(qty) || qty <= 0) continue;
+    if (!Number.isFinite(price) || price <= 0) continue;
+    byQty.set(qty, price);
+  }
+  return [...byQty.entries()]
+    .map(([min_quantity, price]) => ({ min_quantity, price }))
+    .sort((a, b) => a.min_quantity - b.min_quantity);
+}
+
+/** Precio explícito de la combinación para ese volumen exacto, o `null`
+ *  (sin fila = el caller usa el precio calculado). */
+export function explicitTierPrice(raw: unknown, minQuantity: number): number | null {
+  const qty = Number(minQuantity);
+  if (!Number.isInteger(qty) || qty <= 0) return null;
+  const row = normalizeExplicitTiers(raw).find((t) => t.min_quantity === qty);
+  return row ? row.price : null;
+}
+
+/**
+ * Precio unitario de la combinación en un volumen: el explícito manda;
+ * sin fila se usa la fórmula actual (`tier + Σ extras`). Es el cálculo
+ * offline del bake/PDP (sin backend).
+ */
+export function unitPriceForConfiguration(
+  tierPrice: number,
+  tierQty: number,
+  values: ModifierValue[],
+  explicitTiers?: unknown
+): number {
+  const explicit = explicitTierPrice(explicitTiers, tierQty);
+  if (explicit !== null) return explicit;
+  return unitPriceForTier(tierPrice, tierQty, values);
+}
+
+/** Fila de precio de una card para un volumen: base, extras y final. */
+export interface ConfigurationTierPriceRow {
+  min_quantity: number;
+  /** Precio del volumen (reemplaza el base_price del producto). */
+  base: number;
+  /** Σ de extras de los valores de la combinación en este volumen. */
+  extras: number;
+  /** Fórmula vigente: `max(0, base + extras)`. */
+  computed: number;
+  /** Precio final explícito del admin para (combinación, volumen). */
+  explicit: number | null;
+  /** Lo que se cobra: `explicit ?? computed`. */
+  unit: number;
+}
+
+/**
+ * Resuelve las filas de una card (una por volumen activo) de una
+ * combinación declarada. `values` son los valores de la combinación
+ * (normalmente uno por módulo) y de ellos salen los extras.
+ */
+export function configurationTierPrices(
+  tiers: VolumeTier[],
+  values: ModifierValue[],
+  explicitTiers?: unknown
+): ConfigurationTierPriceRow[] {
+  const explicitRows = normalizeExplicitTiers(explicitTiers);
+  return activeTiers(tiers).map((tier) => {
+    const base = Number(tier.price) || 0;
+    const extras = sumModifiers(values, Number(tier.min_quantity));
+    const computed = finalPrice(base, extras);
+    const explicit = explicitTierPrice(explicitRows, Number(tier.min_quantity));
+    return {
+      min_quantity: Number(tier.min_quantity),
+      base,
+      extras,
+      computed,
+      explicit,
+      unit: explicit !== null ? explicit : computed,
+    };
+  });
+}
+
+/**
+ * Etiquetas legibles `Módulo: Valor` de una tupla, en el orden de los
+ * módulos del producto (no en el orden en que vino el payload). Los ids
+ * que no están asignados se muestran al final para no mentir por omisión.
+ */
+export function configurationLabels(valueIds: unknown, values: AssignedValue[]): string[] {
+  const ids = canonicalValueIds(valueIds);
+  const pending = new Set(ids);
+  const labels: string[] = [];
+  for (const group of coverageGroups(values)) {
+    const match = group.values.find((v) => pending.has(String(v.id)));
+    if (!match) continue;
+    pending.delete(String(match.id));
+    labels.push(tupleLabel(group, match));
+  }
+  for (const id of ids) {
+    if (pending.has(id)) labels.push(id);
+  }
+  return labels;
+}
+
+/** Título de la card: `ModA: X + ModB: Y` en orden de módulos. */
+export function configurationTitle(valueIds: unknown, values: AssignedValue[]): string {
+  return configurationLabels(valueIds, values).join(' + ');
+}
+
+/** Una card = una combinación declarada del producto (S1). */
+export interface ConfigurationCardModel {
+  config: ProductConfiguration;
+  /** Ids canónicos de la tupla. */
+  value_ids: string[];
+  labels: string[];
+  title: string;
+  status: ConfigurationStatus;
+}
+
+/** Cards por combinación declarada, ordenadas por título (determinista). */
+export function configurationCards(
+  configs: ProductConfiguration[] | null | undefined,
+  values: AssignedValue[]
+): ConfigurationCardModel[] {
+  const rows = (configs || [])
+    .filter((config): config is ProductConfiguration => !!config && typeof config.id === 'string')
+    .map((config) => {
+      const value_ids = canonicalValueIds(config.value_ids);
+      const labels = configurationLabels(value_ids, values);
+      return {
+        config,
+        value_ids,
+        labels,
+        title: labels.join(' + '),
+        status: configurationStatus(config),
+      };
+    });
+  return rows.sort((a, b) => a.title.localeCompare(b.title, 'es'));
+}
+
 export function validateNewVolume(qty: unknown, price: unknown): string | null {
   const q = Number(qty);
   const p = Number(price);
