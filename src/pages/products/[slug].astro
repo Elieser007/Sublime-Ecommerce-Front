@@ -16,6 +16,7 @@ import { getApiUrl } from '../../lib/api-url';
 import { getRelatedProducts } from '../../lib/product-related';
 import { getCatalogBuildData, EMPTY_VARIANTS_DATA, type BakedVariantData } from '../../lib/catalog-build';
 import { resolveVariantUiState } from '../../lib/variant-fallback';
+import { isClosedWorld } from '../../lib/variant-filter';
 import { unitPriceForTier } from '../../lib/attribute-volume-matrix';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import PriceTierList from '../../components/PriceTierList.astro';
@@ -94,11 +95,33 @@ const breadcrumbs = [
 const tiers = product.price_tiers || [];
 const basePriceFormatted = formatPrice(product.base_price);
 
+// F1 C8 (S1): mundo cerrado. El bake trae las combinaciones DECLARADAS y
+// activas (el backend las congela). Si hay al menos una, la tienda ofrece solo
+// esas tuplas: no se reconstruye ninguna allowlist desde los valores asignados.
+const declaredConfigurations = (product as any).configurations || [];
+const closedWorld = isClosedWorld(declaredConfigurations);
+const declaredValueIds = new Set<string>();
+for (const configuration of declaredConfigurations) {
+  for (const id of configuration.value_ids || []) declaredValueIds.add(id);
+}
+
+// Valores ofrecidos: en mundo cerrado, solo los que aparecen en una tupla
+// declarada. La tabla de precios por variedad nunca muestra lo no declarado;
+// en un producto legacy (sin tuplas) el array no se filtra (intacto).
+const matrixModules = closedWorld
+  ? (variantsData.modules || [])
+      .map((mod: any) => ({
+        ...mod,
+        values: (mod.values || []).filter((value: any) => declaredValueIds.has(value.value_id)),
+      }))
+      .filter((mod: any) => mod.values.length > 0)
+  : variantsData.modules || [];
+
 // S2: precio final de CADA variedad por volumen (matriz variedad × volumen,
 // regla unit = max(0, tier.price + Σ mod), override del tier ?? global).
 // Se calcula en build time: la tabla se sirve ya resuelta, sin JS.
 const varietyPriceMatrix = tiers.length > 0
-  ? (variantsData.modules || []).map((mod: any) => ({
+  ? matrixModules.map((mod: any) => ({
       name: mod.name,
       rows: (mod.values || []).map((value: any) => ({
         value_id: value.value_id,
@@ -186,6 +209,10 @@ const varietyPriceMatrix = tiers.length > 0
             </p>
           )}
         </div>
+
+        <!-- Estado de la combinación declarada (stock / no disponible): lo
+             escribe el cliente desde las tuplas horneadas. -->
+        <p id="detail-availability" class="detail-availability" role="status" hidden></p>
         
         <!-- Quantity Stepper (shows when tier selected) -->
         <div id="quantity-stepper-section" class="quantity-stepper-section" style={tiers.length > 0 ? "display: block;" : "display: none;"}>
@@ -258,9 +285,18 @@ const varietyPriceMatrix = tiers.length > 0
   import { getTierPrice, getTierForQuantity } from '../../lib/price-utils';
   import { buildCartMessage } from '../../lib/whatsapp';
   import { isSelectionComplete } from '../../lib/variant-logic';
-  import { resolveAvailable, resolveFinalPrice } from '../../lib/variant-filter';
+  import {
+    isClosedWorld,
+    configurationLabels,
+    findDeclaredConfiguration,
+    resolveClosedWorldState,
+    resolveConfigurationPrice,
+    resolveAvailable,
+    resolveFinalPrice,
+  } from '../../lib/variant-filter';
   import { resolveVariantUiState } from '../../lib/variant-fallback';
   import { addToCartWithOptions, updateCartBadge } from '../../lib/cart.js';
+  import { persistConfigurationSnapshot } from '../../lib/cart-utils';
   import { track } from '../../lib/analytics.ts';
 
   /**
@@ -320,6 +356,13 @@ const varietyPriceMatrix = tiers.length > 0
   let variantUi: ReturnType<typeof resolveVariantUiState>;
 
   let $variantSelector: any;
+  let $availability: HTMLElement | null;
+
+  // Mundo cerrado (F1 C8, S1): combinaciones declaradas por el admin, leídas
+  // del bake SSG. [] = producto legacy (contrato abierto, comportamiento
+  // anterior intacto).
+  let currentConfigurations: any[];
+  let currentClosedWorld: boolean;
 
   function renderVariantFallbackNotice() {
     if (document.getElementById('variant-fallback-notice')) return;
@@ -331,11 +374,17 @@ const varietyPriceMatrix = tiers.length > 0
     $variantSection.appendChild(notice);
   }
 
-  // Recompute value availability from the baked dependency graph and re-sync
+  // Recompute value availability from the baked graph and re-sync
   // the selector. Selections that became unavailable are dropped (mirrors the
   // backend filtering values out when a parent forbids them).
+  //
+  // Mundo cerrado: la allowlist es la lista de tuplas DECLARADAS — un valor
+  // solo se ofrece si existe una combinación declarada que lo contiene junto
+  // con la selección actual. Nada se reconstruye desde los valores asignados.
   function recomputeVariants() {
-    const resolved = resolveAvailable(currentVariantModules, currentDependencies, selectedAttributesMap);
+    const resolved = currentClosedWorld
+      ? resolveClosedWorldState(currentVariantModules, currentConfigurations, selectedAttributesMap, selectedQty).modules
+      : resolveAvailable(currentVariantModules, currentDependencies, selectedAttributesMap);
 
     for (const [moduleId, valueId] of Array.from(selectedAttributesMap.entries())) {
       const mod = resolved.find((m: any) => m.module_id === moduleId);
@@ -350,6 +399,61 @@ const varietyPriceMatrix = tiers.length > 0
       $variantSelector.setAttribute('modules', JSON.stringify(currentVariantModules));
       $variantSelector.setAttribute('selected', JSON.stringify(Object.fromEntries(selectedAttributesMap)));
     }
+  }
+
+  // Tupla declarada que coincide EXACTAMENTE con la selección (null si la
+  // selección está incompleta o la combinación no fue declarada).
+  function currentConfiguration(): any {
+    if (!currentClosedWorld) return null;
+    return findDeclaredConfiguration(currentConfigurations, selectedAttributesMap);
+  }
+
+  function currentClosedState(): any {
+    if (!currentClosedWorld) return null;
+    return resolveClosedWorldState(
+      currentVariantModules,
+      currentConfigurations,
+      selectedAttributesMap,
+      selectedQty
+    );
+  }
+
+  /** ¿Se puede comprar AGORA? Legacy: selección completa (regla anterior).
+   *  Cerrado: tupla declarada + stock suficiente para la cantidad pedida. */
+  function isPurchasableNow(): boolean {
+    if (!currentProduct || variantUi.showFallbackNotice) return false;
+    if (!currentClosedWorld) {
+      return isSelectionComplete(currentVariantModules, selectedAttributesMap);
+    }
+    return !!currentClosedState()?.purchasable;
+  }
+
+  /** Estado visible de la combinación: stock, sin stock o no declarada. */
+  function renderAvailabilityNote() {
+    if (!$availability) return;
+
+    let text = '';
+    if (currentClosedWorld && currentProduct) {
+      const state = currentClosedState();
+      if (state?.reason === 'stock_out') {
+        text = state.stock === 0
+          ? 'Sin stock para esta combinación.'
+          : `Stock insuficiente: quedan ${state.stock} u.`;
+      } else if (state?.reason === 'undeclared') {
+        text = 'Esta combinación no está disponible.';
+      } else if (state?.selectionComplete && state.stock !== null) {
+        text = `Stock disponible: ${state.stock} u.`;
+      }
+    }
+
+    $availability.textContent = text;
+    $availability.hidden = text === '';
+  }
+
+  function refreshPurchaseUi() {
+    const complete = isPurchasableNow();
+    if ($addCart) $addCart.disabled = variantUi.showFallbackNotice || !complete;
+    renderAvailabilityNote();
   }
 
   function renderVariantSelector() {
@@ -368,9 +472,9 @@ const varietyPriceMatrix = tiers.length > 0
 
       recomputeVariants();
 
-      const complete = isSelectionComplete(currentVariantModules, selectedAttributesMap);
-      if ($addCart) $addCart.disabled = variantUi.showFallbackNotice || !complete;
-
+      // En mundo cerrado, una tupla con stock 0 NO deselecciona ni oculta la
+      // combinación: se mantiene elegida y se bloquea la compra.
+      refreshPurchaseUi();
       updatePriceDisplay();
     }) as EventListener);
   }
@@ -406,12 +510,22 @@ const varietyPriceMatrix = tiers.length > 0
 
     // unit = max(0, tier.price + Σ mod): override del volumen aplicable ?? global.
     // Sin tier aplicable se pasa 0, que nunca matchea un override (manda el global).
-    const displayPrice = resolveFinalPrice(
+    const localPrice = resolveFinalPrice(
       tierPrice,
       currentVariantModules,
       selectedAttributesMap,
       applicableTier ? applicableTier.min_quantity : 0
     );
+
+    // Mundo cerrado: el precio sale de la tupla declarada. Si el payload trae
+    // el precio server-side (/variants), se usa tal cual; el bake SSG no lo
+    // trae (solo valor+modifier ya resueltos), así que se aplica la MISMA
+    // fórmula que el backend usó para calcularlo. Una combinación no declarada
+    // nunca inventa un precio: se muestra el precio base del producto.
+    const serverPrice = currentClosedWorld
+      ? resolveConfigurationPrice(currentConfiguration(), selectedQty)
+      : null;
+    const displayPrice = serverPrice ?? (currentClosedWorld && !currentConfiguration() ? basePrice : localPrice);
 
     $price.textContent = `Gs. ${formatPrice(displayPrice)}`;
 
@@ -424,6 +538,11 @@ const varietyPriceMatrix = tiers.length > 0
     const baseForTier = tier ? tier.price : currentProduct.base_price;
 
     const selectedAttributes = buildSelectedAttributes();
+
+    // F1 C8 (S1): la tupla declarada viaja con el pedido. Sin tupla declarada
+    // (o sin stock) NO se arma el link: la tienda nunca ofrece lo no declarado.
+    const configuration = currentConfiguration();
+    const configurationLabelsList = configurationLabels(configuration);
 
     const cartItem = {
       id: currentProduct.id,
@@ -439,8 +558,26 @@ const varietyPriceMatrix = tiers.length > 0
       selected_tier_price: tier ? tier.price : undefined,
       selected_tier_min_qty: tier?.min_quantity,
       ...(Object.keys(selectedAttributes).length > 0 ? { selected_attributes: selectedAttributes } : {}),
+      ...(configuration
+        ? {
+            configuration_id: configuration.id,
+            configuration_value_ids: configuration.value_ids || [],
+            configuration_labels: configurationLabelsList,
+            stock: configuration.stock ?? null,
+          }
+        : {}),
+      ...(currentClosedWorld ? { purchasable: isPurchasableNow() } : {}),
     };
 
+    // Legacy: comportamiento anterior intacto (el link se arma igual).
+    // Cerrado: sin tupla declarada o sin stock no hay pedido posible.
+    if (currentClosedWorld && !isPurchasableNow()) {
+      $whatsappBtn.setAttribute('aria-disabled', 'true');
+      $whatsappBtn.setAttribute('href', '#');
+      return;
+    }
+
+    $whatsappBtn.removeAttribute('aria-disabled');
     const message = buildCartMessage([cartItem]);
     const encoded = encodeURIComponent(message);
     const phone = '595991969608';
@@ -459,12 +596,15 @@ const varietyPriceMatrix = tiers.length > 0
     $addCart = document.getElementById('detail-add-cart');
     $whatsappBtn = document.getElementById('detail-whatsapp');
     $price = document.getElementById('detail-price');
+    $availability = document.getElementById('detail-availability');
 
     currentProduct = readBakedPayload<any>('product-data');
     bakedVariants = readBakedPayload<any>('variants-data');
 
     currentVariantModules = bakedVariants?.modules || [];
     currentDependencies = bakedVariants?.dependencies || [];
+    currentConfigurations = bakedVariants?.configurations || [];
+    currentClosedWorld = isClosedWorld(currentConfigurations);
     currentTiers = currentProduct?.price_tiers || [];
     selectedTier = null;
     selectedQty = 1;
@@ -478,6 +618,8 @@ const varietyPriceMatrix = tiers.length > 0
     $addCart?.addEventListener('click', () => {
       // Bake-failure fallback: never add a variant product without options.
       if (!currentProduct || variantUi.showFallbackNotice) return;
+      // Mundo cerrado: sin tupla declarada (o sin stock) no se agrega nada.
+      if (!isPurchasableNow()) return;
 
       const tierMinQty = selectedTier?.min_quantity || 1;
 
@@ -503,6 +645,19 @@ const varietyPriceMatrix = tiers.length > 0
         ...(hasAttributes ? { selected_attributes: selectedAttributes } : {}),
       });
 
+      // La identidad de la tupla declarada no la copia addToCartWithOptions
+      // (solo persiste los campos conocidos), así que se escribe sobre la
+      // línea recién agregada con la MISMA composite key.
+      const configuration = currentConfiguration();
+      if (configuration) {
+        persistConfigurationSnapshot(currentProduct.id, selectedAttributes, {
+          configuration_id: configuration.id,
+          configuration_value_ids: configuration.value_ids || [],
+          configuration_labels: configurationLabels(configuration),
+          stock: configuration.stock ?? null,
+        });
+      }
+
       updateCartBadge();
 
       $addCart.textContent = '¡Agregado!';
@@ -527,8 +682,7 @@ const varietyPriceMatrix = tiers.length > 0
       } else if (variantUi.showFallbackNotice) {
         renderVariantFallbackNotice();
       }
-      const complete = isSelectionComplete(currentVariantModules, selectedAttributesMap);
-      if ($addCart) $addCart.disabled = variantUi.showFallbackNotice || !complete;
+      refreshPurchaseUi();
       updatePriceDisplay();
     } else {
       // R3-001: no payload means no data to bind, and a purchase control that
@@ -554,6 +708,9 @@ const varietyPriceMatrix = tiers.length > 0
       $qtySection.addEventListener('number-input:change', ((e: CustomEvent) => {
         selectedQty = e.detail.value;
         selectedTier = getTierForQuantity(currentTiers, selectedQty);
+        // El stock declarado se compara contra la cantidad: cambiar la
+        // cantidad puede bloquear (o desbloquear) la compra.
+        refreshPurchaseUi();
         updatePriceDisplay();
       }) as EventListener);
 
@@ -719,6 +876,14 @@ const varietyPriceMatrix = tiers.length > 0
   .variety-prices__table thead th {
     color: var(--on-surface-variant);
     font-weight: 400;
+  }
+
+  /* Estado de la combinación declarada (stock / no disponible) */
+  .detail-availability {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--on-surface-variant);
   }
 
   /* Quantity stepper */

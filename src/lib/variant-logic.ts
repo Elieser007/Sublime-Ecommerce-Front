@@ -48,6 +48,29 @@ export function computeFinalPrice(basePrice: number, selectedModifiers: number[]
   return Math.max(0, total);
 }
 
+// ─── STOCK GATE ───────────────────────────────────────────
+
+/**
+ * Mundo cerrado (F1 C8, S1): ¿el stock declarado de la tupla alcanza para la
+ * cantidad pedida?
+ *
+ * `stock === null` significa **sin control de stock** (el admin no lo declaró):
+ * siempre alcanza. Un valor corrupto (NaN, no finito) NO es "sin control": no
+ * se vende, porque un stock ilegible no puede autorizar una venta.
+ *
+ * @param stock - unidades declaradas para la combinación (null = sin control)
+ * @param quantity - cantidad pedida (se sanea: 0/negativo/inválido cuenta como 1)
+ */
+export function isStockSufficient(
+  stock: number | null | undefined,
+  quantity: number
+): boolean {
+  if (stock === null || stock === undefined) return true;
+  if (typeof stock !== "number" || !Number.isFinite(stock)) return false;
+  const qty = Number.isFinite(quantity) && quantity >= 1 ? Math.floor(quantity) : 1;
+  return stock >= qty;
+}
+
 // ─── SELECTION COMPLETENESS ───────────────────────────────
 
 /**

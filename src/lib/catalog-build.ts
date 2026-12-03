@@ -22,19 +22,24 @@
  */
 
 import { fetchCatalogBatches, type ProductWithDetails } from "./catalog-batch";
-import type { BakedModule, VariantDependency } from "./variant-filter";
+import type { BakedConfiguration, BakedModule, VariantDependency } from "./variant-filter";
 
 /** Shape of the baked graph consumed by the variant modal and embedded in the
- * product page as the inert `variants-data` JSON payload. */
+ * product page as the inert `variants-data` JSON payload.
+ *
+ * `configurations` son las combinaciones declaradas (mundo cerrado, F1 C8/S1):
+ * la PDP ofrece SOLO esas tuplas. [] = producto legacy (contrato abierto). */
 export interface BakedVariantData {
   modules: BakedModule[];
   dependencies: VariantDependency[];
+  configurations: BakedConfiguration[];
   basePrice: number;
 }
 
 export const EMPTY_VARIANTS_DATA: BakedVariantData = {
   modules: [],
   dependencies: [],
+  configurations: [],
   basePrice: 0,
 };
 
@@ -61,6 +66,7 @@ export function getCatalogBuildData(apiUrl: string): Promise<CatalogBuildData> {
           {
             modules: p.attributeModules,
             dependencies: p.dependencies,
+            configurations: p.configurations,
             basePrice: p.basePrice,
           },
         ])

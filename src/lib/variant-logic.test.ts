@@ -8,6 +8,7 @@ import { describe, it, expect } from "vitest";
 import {
   computeFinalPrice,
   isSelectionComplete,
+  isStockSufficient,
   ModuleWithValues,
 } from "./variant-logic";
 
@@ -142,5 +143,33 @@ describe("isSelectionComplete", () => {
 
     expect(isSelectionComplete(legacyModules, new Map<string, string>())).toBe(false);
     expect(isSelectionComplete(legacyModules, new Map([["m1", "v1"]]))).toBe(true);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════
+//  STOCK GATE (F1 C8, S1)
+// ════════════════════════════════════════════════════════════════════
+describe("isStockSufficient", () => {
+  it("treats null/undefined stock as uncontrolled (always enough)", () => {
+    expect(isStockSufficient(null, 999)).toBe(true);
+    expect(isStockSufficient(undefined, 999)).toBe(true);
+  });
+
+  it("requires the declared stock to cover the quantity", () => {
+    expect(isStockSufficient(3, 3)).toBe(true);
+    expect(isStockSufficient(3, 4)).toBe(false);
+  });
+
+  it("blocks a stock-0 tuple", () => {
+    expect(isStockSufficient(0, 1)).toBe(false);
+  });
+
+  it("treats a corrupt stock value as not sellable", () => {
+    expect(isStockSufficient(Number.NaN, 1)).toBe(false);
+  });
+
+  it("sanitizes the quantity (0/negative counts as 1)", () => {
+    expect(isStockSufficient(1, 0)).toBe(true);
+    expect(isStockSufficient(1, -5)).toBe(true);
   });
 });

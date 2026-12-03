@@ -30,6 +30,20 @@ export interface CartItem {
   selected_tier_price?: number;
   selected_tier_min_qty?: number;
   selected_attributes?: SelectedAttributes;
+  /**
+   * Mundo cerrado (F1 C6/C8, S1): identidad de la tupla DECLARADA que originó
+   * el item. Se escribe al agregar (o al validar contra el backend) y es lo que
+   * el carrito compara contra las combinaciones activas del producto.
+   */
+  configuration_id?: string | null;
+  configuration_value_ids?: string[];
+  configuration_labels?: string[];
+  /** Stock declarado de la tupla al momento de validar (null = sin control). */
+  stock?: number | null;
+  /** false = la tupla ya no está declarada/activa o no alcanza el stock. */
+  purchasable?: boolean;
+  /** Razón del bloqueo: "not_declared" | "stock_out". */
+  unavailable_reason?: CartBlockReason;
 }
 
 function escapeKeySegment(s: string): string {
@@ -112,6 +126,239 @@ export function getAttributeValue(compositeKey: string, moduleId: string): strin
 
 export function sanitizeQuantity(qty: number): number {
   return Number.isFinite(qty) && qty >= 1 ? qty : 1;
+}
+
+// ─── MUNDO CERRADO: VALIDACIÓN DEL CARRITO (F1 C8, S1) ─────
+// El carrito vive en LocalStorage, así que al cargarlo hay que revalidarlo
+// contra las combinaciones que el backend declara HOY: una tupla que se
+// desactivó, se borró o se quedó sin stock deja de ser comprable. Se marca el
+// item (no se borra solo) y queda excluido del total y del WhatsApp.
+
+/** Una combinación declarada tal como la sirve el backend. */
+export interface DeclaredConfiguration {
+  id: string;
+  value_ids: string[];
+  labels?: Array<string | { value_id: string; label: string }>;
+  stock: number | null;
+}
+
+/** Mundo del producto según GET /api/public/products/:id/variants. */
+export interface ProductWorld {
+  mode: "closed" | "legacy";
+  configurations: DeclaredConfiguration[];
+}
+
+export type CartBlockReason = "legacy" | "not_declared" | "stock_out" | null;
+
+export interface CartValidation {
+  purchasable: boolean;
+  reason: CartBlockReason;
+  stock: number | null;
+  configuration: DeclaredConfiguration | null;
+}
+
+/** Etiquetas de una tupla declarada (tolera labels planos y objetos). */
+export function declaredLabels(configuration: DeclaredConfiguration | null | undefined): string[] {
+  const labels = configuration?.labels;
+  if (!Array.isArray(labels)) return [];
+  return labels
+    .map((label) => (typeof label === "string" ? label : label?.label))
+    .filter((label): label is string => typeof label === 'string' && label.length > 0);
+}
+
+/**
+ * Ids de valores que identifican la tupla del item. Se guardan explícitamente
+ * al agregar (`configuration_value_ids`); los items agregados antes de esta
+ * feature los exponen igual vía `selected_attributes`, así que no se pierden.
+ */
+export function getItemConfigurationValueIds(item: CartItem): string[] {
+  if (Array.isArray(item?.configuration_value_ids) && item.configuration_value_ids.length > 0) {
+    return item.configuration_value_ids.filter((v) => typeof v === 'string' && v.length > 0);
+  }
+  const attrs = item?.selected_attributes;
+  if (!attrs) return [];
+  return Object.values(attrs)
+    .map((attr) => attr?.value_id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+}
+
+/**
+ * Busca la combinación declarada que coincide con el conjunto de value ids
+ * (mismo criterio que el backend: el orden no importa, un id repetido nunca
+ * es una tupla válida). Devuelve null si no está declarada.
+ */
+export function matchDeclaredConfiguration(
+  configurations: DeclaredConfiguration[],
+  valueIds: string[]
+): DeclaredConfiguration | null {
+  const unique = new Set(valueIds);
+  if (unique.size === 0 || unique.size !== valueIds.length) return null;
+
+  for (const configuration of configurations) {
+    const declared = new Set(configuration.value_ids || []);
+    if (declared.size !== unique.size) continue;
+    let same = true;
+    for (const id of unique) {
+      if (!declared.has(id)) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return configuration;
+  }
+  return null;
+}
+
+/**
+ * Valida un item del carrito contra el mundo del producto.
+ *
+ * - Sin identidad de tupla (producto simple / item viejo) → comprable (legacy).
+ * - Sin mundo autoritativo (`undefined`: fetch falló o el producto no se pudo
+ *   consultar) → se conserva el estado previo; nunca se bloquea por ignorancia.
+ * - Mundo legacy (producto sin combinaciones declaradas) → comprable.
+ * - Mundo cerrado → solo una tupla ACTIVA declarada con stock suficiente.
+ */
+export function validateCartItem(
+  item: CartItem,
+  world: ProductWorld | undefined
+): CartValidation {
+  const valueIds = getItemConfigurationValueIds(item);
+  if (valueIds.length === 0) {
+    return { purchasable: true, reason: 'legacy', stock: null, configuration: null };
+  }
+
+  if (!world) {
+    const previousStock = typeof item.stock === 'number' ? item.stock : null;
+    return {
+      purchasable: item.purchasable !== false,
+      reason: item.unavailable_reason ?? null,
+      stock: previousStock,
+      configuration: null,
+    };
+  }
+
+  if (world.mode !== 'closed') {
+    return { purchasable: true, reason: 'legacy', stock: null, configuration: null };
+  }
+
+  const configuration = matchDeclaredConfiguration(world.configurations || [], valueIds);
+  if (!configuration) {
+    return { purchasable: false, reason: 'not_declared', stock: null, configuration: null };
+  }
+
+  const stock = configuration.stock ?? null;
+  const stockOk =
+    stock === null || (Number.isFinite(stock) && stock >= sanitizeQuantity(item.quantity));
+  return {
+    purchasable: stockOk,
+    reason: stockOk ? null : 'stock_out',
+    stock,
+    configuration,
+  };
+}
+
+/**
+ * Aplica la validación a todo el carrito y devuelve los items marcados.
+ * El item NO se borra: se marca `purchasable: false` con la razón, para que la
+ * UI lo muestre y el cliente decida quitarlo. Los items de productos sin mundo
+ * autoritativo quedan intactos.
+ */
+export function applyCartValidation(
+  cart: CartItem[],
+  worlds: Record<string, ProductWorld | undefined>
+): CartItem[] {
+  return cart.map((item) => {
+    const world = worlds[item.id];
+    if (!world) return item;
+
+    const validation = validateCartItem(item, world);
+    const configuration = validation.configuration;
+    const valueIds = configuration ? configuration.value_ids : getItemConfigurationValueIds(item);
+
+    return {
+      ...item,
+      ...(configuration
+        ? {
+            configuration_id: configuration.id,
+            configuration_value_ids: configuration.value_ids,
+            configuration_labels: declaredLabels(configuration),
+          }
+        : {}),
+      ...(valueIds.length > 0 ? { configuration_value_ids: valueIds } : {}),
+      stock: validation.stock,
+      purchasable: validation.purchasable,
+      ...(validation.reason && validation.reason !== 'legacy'
+        ? { unavailable_reason: validation.reason }
+        : { unavailable_reason: undefined }),
+    };
+  });
+}
+
+/** Un item es comprable salvo que la validación lo haya marcado. */
+export function isPurchasableItem(item: CartItem): boolean {
+  return item?.purchasable !== false;
+}
+
+/** Items que entran en el total y en el pedido de WhatsApp. */
+export function getPurchasableItems(cart: CartItem[]): CartItem[] {
+  return (cart || []).filter(isPurchasableItem);
+}
+
+/**
+ * Persiste el carrito validado. `cart.js` sigue siendo el dueño de las
+ * mutaciones (add/remove), pero la validación necesita escribir las marcas que
+ * después leen el resumen y el carrito. Nunca lanza: sin LocalStorage (SSR,
+ * modo privado) simplemente no persiste.
+ */
+export function saveCartItems(cart: CartItem[]): void {
+  try {
+    localStorage.setItem('cart', JSON.stringify(cart));
+  } catch { /* ignore in non-browser environments */ }
+}
+
+/** Snapshot de la tupla declarada que se guarda con el item. */
+export interface ConfigurationSnapshot {
+  configuration_id: string;
+  configuration_value_ids: string[];
+  configuration_labels: string[];
+  stock: number | null;
+}
+
+/**
+ * Escribe el snapshot de la tupla declarada en la línea recién agregada.
+ *
+ * `addToCartWithOptions` (cart.js) sólo copia los campos conocidos del item, y
+ * la identidad de la combinación no está entre ellos: el PDP la persiste acá
+ * inmediatamente después de agregar, usando la MISMA composite key.
+ */
+export function persistConfigurationSnapshot(
+  productId: string,
+  attributes: Record<string, CartAttributeValue> | undefined,
+  snapshot: ConfigurationSnapshot
+): boolean {
+  try {
+    const raw = JSON.parse(localStorage.getItem('cart') || '[]');
+    if (!Array.isArray(raw)) return false;
+
+    const key = getCartKey(productId, attributes);
+    let changed = false;
+    const next = raw.map((item: any) => {
+      if (!item || (item.composite_key || item.id) !== key) return item;
+      changed = true;
+      return {
+        ...item,
+        configuration_id: snapshot.configuration_id,
+        configuration_value_ids: snapshot.configuration_value_ids,
+        configuration_labels: snapshot.configuration_labels,
+        stock: snapshot.stock,
+      };
+    });
+
+    if (changed) saveCartItems(next);
+    return changed;
+  } catch {
+    return false;
+  }
 }
 
 export function sanitizePrice(p: number): number {

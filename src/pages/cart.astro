@@ -276,6 +276,21 @@ import CartSummary from '../components/CartSummary.astro';
     margin: 2px 0;
   }
 
+  /* Mundo cerrado (F1 C8, S1): la tupla ya no está declarada o no alcanza el
+     stock. El item se muestra marcado y excluido del total y del WhatsApp. */
+  :global(.cart-item--blocked) {
+    opacity: 0.6;
+    border-color: rgba(255, 120, 120, 0.5);
+  }
+
+  :global(.cart-item-unavailable) {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #ff9d9d;
+    letter-spacing: 0.03em;
+    margin: 4px 0;
+  }
+
   :global(.cart-item-tier-badge) {
     display: inline-block;
     font-family: var(--font-mono);
@@ -614,12 +629,20 @@ import CartSummary from '../components/CartSummary.astro';
 
 <script>
   import { getCart, updateCartQuantity, removeFromCart, formatPrice } from '../lib/cart.js';
-  import { getEffectivePrice, getItemTotal, getCartTierBadge } from '../lib/cart-utils';
+  import {
+    getEffectivePrice,
+    getItemTotal,
+    getCartTierBadge,
+    applyCartValidation,
+    saveCartItems,
+    isPurchasableItem,
+    getItemConfigurationValueIds,
+  } from '../lib/cart-utils';
   import { escapeHtml } from '../lib/escape-html';
   import { getProductImageUrl } from '../lib/public-api';
+  import { getApiUrl } from '../lib/api-url';
 
-  function renderEmptyState(container: HTMLElement) {
-    container.innerHTML = `
+  function renderEmptyState(container: HTMLElement) {    container.innerHTML = `
       <div class="empty-state">
         <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/>
@@ -634,12 +657,80 @@ import CartSummary from '../components/CartSummary.astro';
     `;
   }
 
+  // ─── MUNDO CERRADO: VALIDACIÓN AL CARGAR (F1 C8, S1) ─────────────────
+  // El carrito vive en LocalStorage y puede sobrevivir a que el admin
+  // desactive una tupla o se quede sin stock. Al cargar la página se consulta
+  // la autoridad (GET /api/public/products/:id/variants) por producto con
+  // tupla declarada y se marcan los items que ya no se pueden comprar.
+  //
+  // Sin autoridad (fetch fallido / timeout) NO se bloquea nada: el item
+  // conserva su último estado conocido. Bloquear por ignorancia sería peor que
+  // mostrar un precio que el backend rechazaría al confirmar el pedido.
+  const WORLD_FETCH_TIMEOUT_MS = 5000;
+  let resolvedWorlds: Record<string, any> = {};
+  const worldRequests = new Map<string, Promise<any>>();
+
+  function fetchProductWorld(productId: string): Promise<any> {
+    const cached = worldRequests.get(productId);
+    if (cached) return cached;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), WORLD_FETCH_TIMEOUT_MS);
+    const request = (async () => {
+      try {
+        const res = await fetch(
+          `${getApiUrl()}/api/public/products/${encodeURIComponent(productId)}/variants`,
+          { signal: controller.signal, headers: { Accept: 'application/json' } }
+        );
+        if (!res.ok) return undefined;
+        const body = await res.json();
+        const data = body?.data;
+        if (!data || typeof data !== 'object') return undefined;
+        return {
+          mode: data.mode === 'closed' ? 'closed' : 'legacy',
+          configurations: Array.isArray(data.configurations) ? data.configurations : [],
+        };
+      } catch (err) {
+        console.warn('[cart] no se pudo validar el producto', productId, err);
+        return undefined;
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+
+    worldRequests.set(productId, request);
+    return request;
+  }
+
+  async function validateCartAgainstDeclared(cart: any[]): Promise<any[]> {
+    const productIds = [
+      ...new Set(
+        cart
+          .filter((item: any) => getItemConfigurationValueIds(item).length > 0)
+          .map((item: any) => String(item.id))
+      ),
+    ];
+
+    const entries = await Promise.all(
+      productIds.map(async (id) => [id, await fetchProductWorld(id)] as [string, any])
+    );
+    for (const [id, world] of entries) resolvedWorlds[id] = world;
+
+    const validated = applyCartValidation(cart, resolvedWorlds);
+    saveCartItems(validated);
+    return validated;
+  }
+
   function renderItem(item: any): string {
     const effectivePrice = getEffectivePrice(item);
     const subtotal = formatPrice(getItemTotal(item));
     const key = item.composite_key || item.id;
     const safeKey = escapeHtml(key);
     const safeName = escapeHtml(item.name);
+    const blocked = !isPurchasableItem(item);
+    const blockedReason = item.unavailable_reason === 'stock_out'
+      ? 'Sin stock suficiente para la cantidad pedida.'
+      : 'Esta combinación ya no está disponible.';
 
     let attributeHtml = '';
     if (item.selected_attributes && Object.keys(item.selected_attributes).length > 0) {
@@ -662,14 +753,19 @@ import CartSummary from '../components/CartSummary.astro';
       tierBadgeHtml = `<span class="cart-item-tier-badge${badge.active ? ' cart-item-tier-badge--active' : ''}">${escapeHtml(badge.label)}</span>`;
     }
 
+    const blockedHtml = blocked
+      ? `<p class="cart-item-unavailable" role="alert">${escapeHtml(blockedReason)} Quitá el producto para continuar.</p>`
+      : '';
+
     return `
-      <div class="cart-item" data-product-id="${safeKey}">
+      <div class="cart-item${blocked ? ' cart-item--blocked' : ''}" data-product-id="${safeKey}">
         <div class="cart-item-image">
           <img src="${escapeHtml(getProductImageUrl(item.image))}" alt="${safeName}" width="80" height="80" loading="lazy" />
         </div>
         <div class="cart-item-info">
           <h3 class="cart-item-name">${safeName}</h3>
           ${attributeHtml}
+          ${blockedHtml}
           <p class="cart-item-price">Gs. ${formatPrice(effectivePrice)} c/u</p>
           ${tierBadgeHtml}
         </div>
@@ -684,7 +780,7 @@ import CartSummary from '../components/CartSummary.astro';
         </div>
         <div class="cart-item-subtotal">
           <span class="label-sm">Subtotal</span>
-          <p class="cart-item-total" data-subtotal-for="${safeKey}">Gs. ${subtotal}</p>
+          <p class="cart-item-total" data-subtotal-for="${safeKey}">${blocked ? '—' : `Gs. ${subtotal}`}</p>
         </div>
         <button class="cart-item-remove" data-remove-id="${safeKey}" aria-label="Eliminar ${safeName}">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -713,16 +809,27 @@ import CartSummary from '../components/CartSummary.astro';
         const value = e.detail.value;
 
         updateCartQuantity(productId, value);
-        pulseSubtotal(productId);
 
-        const cart = getCart();
-        const item = cart.find((i: any) => i.composite_key === productId);
+        // El stock declarado se compara contra la cantidad: cambiar la
+        // cantidad puede bloquear (o desbloquear) el item. Se revalida con la
+        // autoridad ya cacheada; si el estado de compra cambió, se re-renderiza
+        // la lista para que el total y el aviso queden consistentes.
+        const revalidated = applyCartValidation(getCart(), resolvedWorlds);
+        saveCartItems(revalidated);
+        const item = revalidated.find((i: any) => i.composite_key === productId);
+        const cartItemEl = (qtyEl as HTMLElement).closest('.cart-item') as HTMLElement | null;
+        const wasBlocked = cartItemEl?.classList.contains('cart-item--blocked') ?? false;
+        const isBlocked = item ? !isPurchasableItem(item) : false;
+        if (wasBlocked !== isBlocked) {
+          renderCartList(revalidated);
+          return;
+        }
+
+        pulseSubtotal(productId);
         if (item) {
           const effective = getEffectivePrice(item);
           const subtotalEl = document.querySelector(`[data-subtotal-for="${productId}"]`);
           if (subtotalEl) subtotalEl.textContent = `Gs. ${formatPrice(getItemTotal(item))}`;
-
-          const cartItemEl = (qtyEl as HTMLElement).closest('.cart-item') as HTMLElement;
           const priceEl = cartItemEl?.querySelector('.cart-item-price');
           if (priceEl) priceEl.textContent = `Gs. ${formatPrice(effective)} c/u`;
 
@@ -768,20 +875,35 @@ import CartSummary from '../components/CartSummary.astro';
     });
   }
 
+  // Render completo de la lista (incluye listeners y aviso al resumen).
+  function renderCartList(cart: any[]) {
+    const container = document.getElementById('cart-items');
+    if (!container) return;
+    if (cart.length === 0) {
+      renderEmptyState(container);
+      window.dispatchEvent(new CustomEvent('cart-updated'));
+      return;
+    }
+    container.innerHTML = cart.map((item: any) => renderItem(item)).join('');
+    attachCartListeners();
+    window.dispatchEvent(new CustomEvent('cart-updated'));
+  }
+
   // Load cart on page load (re-runs on SPA navigation with ClientRouter)
-  function initCartPage() {
-    const cart = getCart();
+  async function initCartPage() {
     const container = document.getElementById('cart-items');
     if (!container) return;
 
+    const cart = getCart();
     if (cart.length === 0) {
       renderEmptyState(container);
       return;
     }
 
-    // Render real cart items
-    container.innerHTML = cart.map((item: any) => renderItem(item)).join('');
-    attachCartListeners();
+    // Validación contra las combinaciones declaradas (mundo cerrado). El
+    // esqueleto sigue visible hasta que la validación termina.
+    const validated = await validateCartAgainstDeclared(cart);
+    renderCartList(validated);
   }
 
   // ClientRouter re-executes this script per navigation: replace the previous

@@ -10,7 +10,7 @@ import {
   formatPrice,
   MAX_QUANTITY,
 } from './cart';
-import { getCartKey, hasAttribute, getAttributeValue, getEffectivePrice, getApplicableTier, getItemTotal, getCartTierBadge, sanitizeQuantity, reevalTier, migrateCart, isHashKey } from './cart-utils';
+import { getCartKey, hasAttribute, getAttributeValue, getEffectivePrice, getApplicableTier, getItemTotal, getCartTierBadge, sanitizeQuantity, reevalTier, migrateCart, isHashKey, getItemConfigurationValueIds, matchDeclaredConfiguration, validateCartItem, applyCartValidation, isPurchasableItem, getPurchasableItems, persistConfigurationSnapshot } from './cart-utils';
 // Shared fake browser environment (localStorage/window/document): installed for
 // every test file by vitest.config.ts -> setupFiles (see test/browser-env.ts)
 import { localStorageMock, dispatchEventMock, resetBrowserEnv } from '../../test/browser-env';
@@ -924,5 +924,243 @@ describe('cart', () => {
 describe('MAX_QUANTITY', () => {
   it('exports the unified upper bound 9999', () => {
     expect(MAX_QUANTITY).toBe(9999);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════
+//  MUNDO CERRADO — validación del item contra las tuplas declaradas
+//  (F1 C8, S1: solo existe lo declarado)
+// ════════════════════════════════════════════════════════════════════
+describe('cart-utils — mundo cerrado', () => {
+  const WORLD_CLOSED = {
+    mode: 'closed' as const,
+    configurations: [
+      { id: 'cfg-negro-s', value_ids: ['val-negro', 'val-s'], labels: ['Negro', 'S'], stock: 3 },
+      { id: 'cfg-negro-m', value_ids: ['val-negro', 'val-m'], labels: ['Negro', 'M'], stock: 0 },
+      { id: 'cfg-blanco-s', value_ids: ['val-blanco', 'val-s'], labels: ['Blanco', 'S'], stock: null },
+    ],
+  };
+  const WORLD_LEGACY = { mode: 'legacy' as const, configurations: [] };
+
+  const configuredItem = (valueIds: string[], overrides: Record<string, unknown> = {}) => ({
+    id: 'prod-1',
+    composite_key: `prod-1:${valueIds.join('~')}`,
+    name: 'Producto',
+    price: 100000,
+    image: '',
+    quantity: 1,
+    configuration_value_ids: valueIds,
+    selected_attributes: Object.fromEntries(
+      valueIds.map((v, i) => [`mod-${i}`, { value_id: v, label: v, raw_value: v }])
+    ),
+    ...overrides,
+  });
+
+  describe('getItemConfigurationValueIds', () => {
+    it('reads the stored tuple identity', () => {
+      expect(getItemConfigurationValueIds(configuredItem(['val-negro', 'val-s']))).toEqual(['val-negro', 'val-s']);
+    });
+
+    it('derives it from selected_attributes for items added before the snapshot', () => {
+      const item = {
+        id: 'p', name: 'x', price: 1, image: '', quantity: 1,
+        selected_attributes: { 'mod-a': { value_id: 'val-1', label: 'A', raw_value: 'A' } },
+      } as any;
+      expect(getItemConfigurationValueIds(item)).toEqual(['val-1']);
+    });
+
+    it('is empty for a plain product (legacy item)', () => {
+      expect(getItemConfigurationValueIds({ id: 'p', name: 'x', price: 1, image: '', quantity: 1 } as any)).toEqual([]);
+    });
+  });
+
+  describe('matchDeclaredConfiguration', () => {
+    it('matches a declared tuple regardless of value order', () => {
+      expect(matchDeclaredConfiguration(WORLD_CLOSED.configurations, ['val-s', 'val-negro'])?.id).toBe('cfg-negro-s');
+    });
+
+    it('returns null for an inactive/inexistent tuple', () => {
+      expect(matchDeclaredConfiguration(WORLD_CLOSED.configurations, ['val-gris', 'val-l'])).toBeNull();
+    });
+
+    it('rejects a repeated value id', () => {
+      expect(matchDeclaredConfiguration(WORLD_CLOSED.configurations, ['val-negro', 'val-negro'])).toBeNull();
+    });
+  });
+
+  describe('validateCartItem', () => {
+    it('keeps a declared tuple purchasable when stock covers the quantity', () => {
+      const result = validateCartItem(configuredItem(['val-negro', 'val-s'], { quantity: 2 }), WORLD_CLOSED);
+      expect(result.purchasable).toBe(true);
+      expect(result.reason).toBeNull();
+      expect(result.configuration?.id).toBe('cfg-negro-s');
+      expect(result.stock).toBe(3);
+    });
+
+    it('marks an undeclared tuple as not purchasable', () => {
+      const result = validateCartItem(configuredItem(['val-gris', 'val-l']), WORLD_CLOSED);
+      expect(result.purchasable).toBe(false);
+      expect(result.reason).toBe('not_declared');
+    });
+
+    it('marks a stock-0 tuple as not purchasable', () => {
+      const result = validateCartItem(configuredItem(['val-negro', 'val-m']), WORLD_CLOSED);
+      expect(result.purchasable).toBe(false);
+      expect(result.reason).toBe('stock_out');
+    });
+
+    it('marks a quantity above the declared stock as not purchasable', () => {
+      const result = validateCartItem(configuredItem(['val-negro', 'val-s'], { quantity: 4 }), WORLD_CLOSED);
+      expect(result.purchasable).toBe(false);
+      expect(result.reason).toBe('stock_out');
+    });
+
+    it('keeps stock: null (no control) purchasable', () => {
+      const result = validateCartItem(configuredItem(['val-blanco', 'val-s'], { quantity: 50 }), WORLD_CLOSED);
+      expect(result.purchasable).toBe(true);
+      expect(result.stock).toBeNull();
+    });
+
+    it('keeps a legacy world product purchasable (previous behavior intact)', () => {
+      const result = validateCartItem(configuredItem(['val-gris', 'val-l']), WORLD_LEGACY);
+      expect(result.purchasable).toBe(true);
+      expect(result.reason).toBe('legacy');
+    });
+
+    it('keeps a plain (no attributes) item purchasable', () => {
+      const result = validateCartItem(
+        { id: 'p', name: 'x', price: 1, image: '', quantity: 1 } as any,
+        WORLD_CLOSED
+      );
+      expect(result.purchasable).toBe(true);
+      expect(result.reason).toBe('legacy');
+    });
+
+    it('does not block when no authoritative world is available', () => {
+      const result = validateCartItem(configuredItem(['val-gris', 'val-l']), undefined);
+      expect(result.purchasable).toBe(true);
+    });
+  });
+
+  describe('applyCartValidation', () => {
+    it('stamps the declared snapshot and blocks non-purchasable items', () => {
+      const cart = [
+        configuredItem(['val-negro', 'val-s']),
+        configuredItem(['val-gris', 'val-l']),
+        { id: 'plain', name: 'Plano', price: 1000, image: '', quantity: 1 },
+      ];
+      const [ok, blocked, plain] = applyCartValidation(cart, { 'prod-1': WORLD_CLOSED });
+
+      expect(ok.purchasable).toBe(true);
+      expect(ok.configuration_id).toBe('cfg-negro-s');
+      expect(ok.configuration_labels).toEqual(['Negro', 'S']);
+      expect(ok.stock).toBe(3);
+
+      expect(blocked.purchasable).toBe(false);
+      expect(blocked.unavailable_reason).toBe('not_declared');
+
+      expect(plain.purchasable).toBeUndefined();
+      expect(isPurchasableItem(plain)).toBe(true);
+    });
+
+    it('leaves items whose product has no authoritative world untouched', () => {
+      const cart = [configuredItem(['val-negro', 'val-s'])];
+      const [item] = applyCartValidation(cart, {});
+      expect(item.purchasable).toBeUndefined();
+      expect(item.configuration_id).toBeUndefined();
+      expect(isPurchasableItem(item)).toBe(true);
+    });
+  });
+
+  describe('getPurchasableItems', () => {
+    it('excludes items flagged not purchasable', () => {
+      const cart = [
+        { id: 'a', name: 'A', price: 1, image: '', quantity: 1, purchasable: true },
+        { id: 'b', name: 'B', price: 1, image: '', quantity: 1, purchasable: false },
+        { id: 'c', name: 'C', price: 1, image: '', quantity: 1 },
+      ];
+      expect(getPurchasableItems(cart as any).map((i: any) => i.id)).toEqual(['a', 'c']);
+    });
+  });
+
+  describe('persistConfigurationSnapshot', () => {
+    beforeEach(() => {
+      localStorageMock.setItem('cart', JSON.stringify([
+        {
+          id: 'prod-1',
+          composite_key: getCartKey('prod-1', {
+            'mod-color': { value_id: 'val-negro', label: 'Negro', raw_value: 'negro' },
+            'mod-size': { value_id: 'val-s', label: 'S', raw_value: 'S' },
+          }),
+          name: 'Producto',
+          price: 100000,
+          image: '',
+          quantity: 1,
+          selected_attributes: {
+            'mod-color': { value_id: 'val-negro', label: 'Negro', raw_value: 'negro' },
+            'mod-size': { value_id: 'val-s', label: 'S', raw_value: 'S' },
+          },
+        },
+      ]));
+    });
+
+    it('writes configuration_id + value_ids onto the matching line', () => {
+      const changed = persistConfigurationSnapshot(
+        'prod-1',
+        {
+          'mod-color': { value_id: 'val-negro', label: 'Negro', raw_value: 'negro' },
+          'mod-size': { value_id: 'val-s', label: 'S', raw_value: 'S' },
+        },
+        {
+          configuration_id: 'cfg-negro-s',
+          configuration_value_ids: ['val-negro', 'val-s'],
+          configuration_labels: ['Negro', 'S'],
+          stock: 3,
+        }
+      );
+
+      expect(changed).toBe(true);
+      const stored = JSON.parse(localStorageMock.getItem('cart')!);
+      expect(stored[0].configuration_id).toBe('cfg-negro-s');
+      expect(stored[0].configuration_value_ids).toEqual(['val-negro', 'val-s']);
+      expect(stored[0].configuration_labels).toEqual(['Negro', 'S']);
+      expect(stored[0].stock).toBe(3);
+    });
+
+    it('is a no-op when the line does not exist', () => {
+      const changed = persistConfigurationSnapshot('other', {}, {
+        configuration_id: 'cfg-x',
+        configuration_value_ids: [],
+        configuration_labels: [],
+        stock: null,
+      });
+      expect(changed).toBe(false);
+    });
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════
+//  CART PAGE WIRING — validación al cargar (F1 C8, S1)
+// ════════════════════════════════════════════════════════════════════
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
+
+const cartPageSource = readFileSync(resolve(__dirname, '../pages/cart.astro'), 'utf-8');
+
+describe('cart.astro — mundo cerrado', () => {
+  it('revalidates the stored cart against the declared combinations on load', () => {
+    expect(cartPageSource).toContain('validateCartAgainstDeclared(cart)');
+    expect(cartPageSource).toContain('/variants');
+    expect(cartPageSource).toContain('applyCartValidation(');
+  });
+
+  it('marks blocked items and hides their subtotal', () => {
+    expect(cartPageSource).toContain('cart-item--blocked');
+    expect(cartPageSource).toContain('cart-item-unavailable');
+  });
+
+  it('does not block anything when the authoritative world is unavailable', () => {
+    expect(cartPageSource).toContain('no se pudo validar el producto');
+    expect(cartPageSource).toContain('return undefined;');
   });
 });

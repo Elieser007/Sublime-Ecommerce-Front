@@ -19,7 +19,7 @@
  * missing/corrupt) consumed by the variant fallback UI.
  */
 
-import type { BakedModule, VariantDependency } from "./variant-filter";
+import type { BakedConfiguration, BakedModule, VariantDependency } from "./variant-filter";
 import { normalizeVolumeModifiers } from "./attribute-volume-matrix";
 
 export interface ProductImage {
@@ -65,6 +65,12 @@ export interface ProductWithDetails {
   // Resolved attribute-variant graph (mirrors /variants no-selected shape).
   attributeModules: BakedModule[];
   dependencies: VariantDependency[];
+  /**
+   * Combinaciones DECLARADAS y activas (F1 C8, S1). El backend las congela en
+   * el payload del catálogo; el front las LEE en vez de reconstruir
+   * allowlists desde los valores asignados. [] = producto legacy.
+   */
+  configurations: BakedConfiguration[];
   basePrice: number;
   hasAttributeModules: boolean;
   bakeFailed: boolean;
@@ -73,6 +79,7 @@ export interface ProductWithDetails {
 export interface ResolvedGraph {
   modules: BakedModule[];
   dependencies: VariantDependency[];
+  configurations: BakedConfiguration[];
   basePrice: number;
   bakeFailed: boolean;
 }
@@ -124,6 +131,12 @@ export function resolveProductGraph(product: unknown): ResolvedGraph {
 
   const parsedModules = parseArray<BakedModule>(raw.available_modules);
   const parsedDependencies = parseArray<VariantDependency>(raw.dependencies);
+  // Declared combinations travel in the same payload (public.ts
+  // CATALOG_CONFIGURATIONS_SUBQUERY). A corrupt/absent aggregate degrades to
+  // [] — exactly the legacy/open-world contract the backend serves for a
+  // product with no declared rows — and must NOT flip bakeFailed: the variant
+  // graph itself can be perfectly healthy.
+  const parsedConfigurations = parseArray<BakedConfiguration>(raw.configurations) ?? [];
   const basePrice = typeof raw.base_price === "number" ? raw.base_price : NaN;
 
   const corrupt =
@@ -141,6 +154,9 @@ export function resolveProductGraph(product: unknown): ResolvedGraph {
   return {
     modules: corrupt ? [] : normalizeModules(parsedModules),
     dependencies: corrupt ? [] : parsedDependencies,
+    // A corrupt graph is not a sellable closed world: no declared tuples ship,
+    // but bakeFailed blocks the purchase anyway (never a silent open world).
+    configurations: corrupt ? [] : parsedConfigurations,
     basePrice: Number.isFinite(basePrice) ? basePrice : 0,
     bakeFailed,
   };
@@ -172,6 +188,7 @@ function toProductWithDetails(product: unknown): ProductWithDetails {
     price_tiers: parseArray<PriceTier>(raw.price_tiers) ?? [],
     attributeModules: graph.modules,
     dependencies: graph.dependencies,
+    configurations: graph.configurations,
     basePrice: graph.basePrice,
     hasAttributeModules:
       raw.has_attribute_modules === true || raw.has_attribute_modules === 1,
