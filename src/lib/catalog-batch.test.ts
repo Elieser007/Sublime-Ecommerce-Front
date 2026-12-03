@@ -280,6 +280,36 @@ describe("resolveProductGraph", () => {
     expect(graph.modules).toEqual([]);
   });
 
+  it("propaga has_configurations (1/0) como hasConfigurations (C10)", () => {
+    expect(
+      resolveProductGraph({ base_price: 100000, has_attribute_modules: 1, available_modules: [], dependencies: [], has_configurations: 1 })
+        .hasConfigurations
+    ).toBe(true);
+    expect(
+      resolveProductGraph({ base_price: 100000, has_attribute_modules: 1, available_modules: [], dependencies: [], has_configurations: 0 })
+        .hasConfigurations
+    ).toBe(false);
+    // Ausente = payload viejo: no se inventa el flag.
+    expect(
+      resolveProductGraph({ base_price: 100000, has_attribute_modules: 0, available_modules: [], dependencies: [] })
+        .hasConfigurations
+    ).toBe(false);
+  });
+
+  it("has_configurations=1 con configurations vacías NO es legacy y no flipea bakeFailed", () => {
+    const graph = resolveProductGraph({
+      base_price: 100000,
+      has_attribute_modules: 1,
+      available_modules: [{ module_id: "m1", values: [{ value_id: "v1", label: "V", raw_value: "v" }] }],
+      dependencies: [],
+      configurations: [],
+      has_configurations: 1,
+    });
+    expect(graph.hasConfigurations).toBe(true);
+    expect(graph.configurations).toEqual([]);
+    expect(graph.bakeFailed).toBe(false);
+  });
+
   it("is NOT bakeFailed for SKUs-but-no-modules (flag 0, empty modules)", () => {
     const graph = resolveProductGraph({
       base_price: 100000,
@@ -375,5 +405,75 @@ describe("resolveProductGraph", () => {
       dependencies: [],
     });
     expect((graph.modules[0].values as any[])[0].volume_modifiers).toEqual([]);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════
+//  explicit_tiers — precio final por (combinación, volumen) en el bake
+// ════════════════════════════════════════════════════════════════════
+describe("resolveProductGraph · explicit_tiers", () => {
+  const base = {
+    base_price: 100000,
+    has_attribute_modules: 1,
+    available_modules: [{ module_id: "m1", values: [{ value_id: "v1", label: "V", raw_value: "v" }] }],
+    dependencies: [],
+    has_configurations: 1,
+  };
+
+  it("parsea explicit_tiers de cada combinación declarada", () => {
+    const graph = resolveProductGraph({
+      ...base,
+      configurations: [
+        { id: "c1", value_ids: ["v1"], stock: null, explicit_tiers: [{ min_quantity: 6, price: 1500 }] },
+      ],
+    });
+    expect(graph.configurations[0].explicit_tiers).toEqual([{ min_quantity: 6, price: 1500 }]);
+    expect(graph.bakeFailed).toBe(false);
+  });
+
+  it("sin filas explícitas el precio queda calculado (no se inventa override)", () => {
+    const graph = resolveProductGraph({
+      ...base,
+      configurations: [{ id: "c1", value_ids: ["v1"], stock: null, explicit_tiers: [] }],
+    });
+    expect(graph.configurations[0].explicit_tiers).toEqual([]);
+  });
+
+  it("una fila explícita con cantidad inválida se descarta; precio 0 se conserva (contrato back CHECK >= 0)", () => {
+    const graph = resolveProductGraph({
+      ...base,
+      configurations: [
+        {
+          id: "c2",
+          value_ids: ["v2"],
+          stock: 0,
+          explicit_tiers: [
+            { min_quantity: 0, price: 999 },
+            { min_quantity: 6, price: 0 },
+          ],
+        },
+      ],
+    });
+    expect(graph.configurations[0].explicit_tiers).toEqual([{ min_quantity: 6, price: 0 }]);
+  });
+
+  it("acepta explicit_tiers serializado como JSON string (proxy/CDN)", () => {
+    const graph = resolveProductGraph({
+      ...base,
+      configurations: [
+        { id: "c1", value_ids: ["v1"], stock: null, explicit_tiers: '[{"min_quantity":12,"price":900}]' },
+      ],
+    });
+    expect(graph.configurations[0].explicit_tiers).toEqual([{ min_quantity: 12, price: 900 }]);
+  });
+
+  it("un grafo corrupto no filtra combinaciones pero el campo sigue existiendo", () => {
+    const graph = resolveProductGraph({
+      ...base,
+      available_modules: "not-json{",
+      configurations: [{ id: "c1", value_ids: ["v1"], stock: null, explicit_tiers: [{ min_quantity: 6, price: 1500 }] }],
+    });
+    expect(graph.bakeFailed).toBe(true);
+    expect(graph.configurations).toEqual([]);
   });
 });

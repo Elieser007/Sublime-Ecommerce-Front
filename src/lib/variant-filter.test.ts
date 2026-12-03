@@ -92,12 +92,23 @@ describe("resolveAvailable — dependency filtering (backend parity)", () => {
     expect(availableLabels(resolved, "mod-size")).toEqual(["S", "M", "L", "XL"]);
   });
 
-  it("child_value_id null means the whole child module is allowed", () => {
+  it("child_value_id null no longer allows anything (mundo cerrado)", () => {
+    // F0 C2: la fila comodín ya no significa "todo vale"; solo se ofrece lo
+    // declarado explícitamente. Una fila NULL no declara ningún valor hijo.
     const deps: VariantDependency[] = [
       { parent_module_id: "mod-color", parent_value_id: "val-negro", child_module_id: "mod-size", child_value_id: null },
     ];
     const resolved = resolveAvailable(MODULES, deps, { "mod-color": "val-negro" });
-    expect(availableLabels(resolved, "mod-size")).toEqual(["S", "M", "L", "XL"]);
+    expect(availableLabels(resolved, "mod-size")).toEqual([]);
+  });
+
+  it("declared rows still allow their explicit values", () => {
+    const deps: VariantDependency[] = [
+      { parent_module_id: "mod-color", parent_value_id: "val-negro", child_module_id: "mod-size", child_value_id: "val-s" },
+      { parent_module_id: "mod-color", parent_value_id: "val-negro", child_module_id: "mod-size", child_value_id: "val-m" },
+    ];
+    const resolved = resolveAvailable(MODULES, deps, { "mod-color": "val-negro" });
+    expect(availableLabels(resolved, "mod-size")).toEqual(["S", "M"]);
   });
 
   it("AND across parents: value allowed only when every selected parent allows it", () => {

@@ -14,6 +14,7 @@
 import { formatPrice } from '../lib/format';
 import { escapeHtml } from '../lib/escape-html';
 import { getVolumeBadgeInfo } from '../lib/price-utils';
+import { quickAddVariantsPayload } from '../lib/variant-filter';
 
 class ProductCard extends HTMLElement {
   connectedCallback() {
@@ -264,9 +265,32 @@ class ProductCard extends HTMLElement {
         }
         // Baked at build time (SSG): the modal resolves availability + price
         // client-side and never fetches /variants at runtime.
+        //
+        // F1 C10 (R2): las combinaciones DECLARADAS viajan al quick-add. El bake
+        // ya las trae; si la página sólo pasó el producto, se propagan desde
+        // `product.configurations` (mismo agregado que lee la PDP). Sin
+        // ninguna, `configurations: []` = producto legacy, comportamiento
+        // anterior intacto.
         const variantsAttr = this.getAttribute('variants');
+        let bakedPayload = null;
         if (variantsAttr) {
-          modal.setAttribute('variants', variantsAttr);
+          try {
+            bakedPayload = JSON.parse(variantsAttr);
+          } catch {
+            bakedPayload = null;
+          }
+        }
+        const payload = quickAddVariantsPayload(
+          bakedPayload,
+          product.configurations,
+          product.has_configurations ?? product.hasConfigurations
+        );
+        if (
+          variantsAttr ||
+          payload.configurations.length > 0 ||
+          payload.hasConfigurations === true
+        ) {
+          modal.setAttribute('variants', JSON.stringify(payload));
         }
         // Forward the bake-outcome flag so the modal can distinguish a
         // failed bake (payload said modules should exist, graph

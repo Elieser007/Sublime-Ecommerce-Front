@@ -325,3 +325,54 @@ describe("calculateCartTotals (matriz variedad × volumen)", () => {
     expect(message).toContain("228.000");
   });
 });
+// ════════════════════════════════════════════════════════════════════
+//  MUNDO CERRADO (F1 C8, S1): solo lo declarado viaja al WhatsApp
+// ════════════════════════════════════════════════════════════════════
+describe("buildCartMessage — mundo cerrado", () => {
+  const declaredItem = (overrides: Record<string, unknown> = {}) => ({
+    id: "prod-1",
+    name: "Camiseta Combo",
+    price: 100000,
+    image: "",
+    quantity: 2,
+    configuration_id: "cfg-negro-s",
+    configuration_value_ids: ["val-negro", "val-s"],
+    configuration_labels: ["Negro", "S"],
+    stock: 5,
+    purchasable: true,
+    ...overrides,
+  });
+
+  it("prints the declared combination labels and the quantity", () => {
+    const message = buildCartMessage([declaredItem() as any]);
+    expect(message).toContain("Combinación: Negro / S");
+    expect(message).toContain("Cantidad: 2");
+  });
+
+  it("declares the controlled stock", () => {
+    expect(buildCartMessage([declaredItem() as any])).toContain("Stock disponible: 5");
+  });
+
+  it("does not claim stock when it is uncontrolled (null)", () => {
+    const message = buildCartMessage([declaredItem({ stock: null }) as any]);
+    expect(message).not.toContain("Stock disponible");
+  });
+
+  it("excludes a non-purchasable item from the message and the total", () => {
+    const cart = [declaredItem() as any, declaredItem({ id: "prod-2", name: "No declarado", purchasable: false })];
+    const message = buildCartMessage(cart);
+    expect(message).not.toContain("No declarado");
+    expect(message).toContain("*Total: 200.000Gs.*");
+  });
+
+  it("never sends an order without purchasable items", () => {
+    const cart = [declaredItem({ purchasable: false }) as any];
+    expect(generateWhatsAppUrl(cart, "595991969608")).toBe("#");
+  });
+
+  it("counts only purchasable items in the totals", () => {
+    const cart = [declaredItem() as any, declaredItem({ purchasable: false })];
+    expect(calculateCartTotals(cart).itemCount).toBe(2);
+    expect(calculateCartTotals(cart).subtotal).toBe(200000);
+  });
+});

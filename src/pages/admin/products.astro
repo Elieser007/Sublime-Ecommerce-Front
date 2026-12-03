@@ -619,9 +619,8 @@ const columns = [
         return `<span class="badge ${isActive ? 'badge--active' : 'badge--inactive'}"><span class="badge-dot"></span>${isActive ? 'Activo' : 'Inactivo'}</span>`;
       case 'actions':
         return `<div class="cell-actions">
-          <button class="ta-btn ta-btn--attr" onclick="openAttributeManager('${escapeHtml(p.id)}')" title="Atributos">🏷️</button>
+          <a class="ta-btn" href="/admin/matriz?product=${escapeHtml(p.id)}" title="Abrir matriz de precios" aria-label="Abrir matriz de precios">🧮</a>
           <button class="ta-btn" onclick="editProduct('${escapeHtml(p.id)}')" title="Editar">✏️</button>
-          <button class="ta-btn ta-btn--price" onclick="openPricing('${escapeHtml(p.id)}')" title="Precios">💰</button>
           ${isActive
             ? `<button class="ta-btn ta-btn--delete" onclick="confirmToggleStatus('${escapeHtml(p.id)}', false)" title="Desactivar">🗑️</button>`
             : `<button class="ta-btn ta-btn--warning" onclick="confirmToggleStatus('${escapeHtml(p.id)}', true)" title="Reactivar">🔄</button>`}
@@ -901,7 +900,48 @@ const columns = [
     alert(msg);
   };
 
-  async function init() { await loadDependencies(); await loadProducts(); }
+  async function init() { await loadDependencies(); const y = restoreReturnState(); await loadProducts(); if (y !== null) window.scrollTo(0, y); }
+
+  // Vuelta desde /admin/matriz: mismo lugar del CRUD (página, filtros, scroll).
+  function saveReturnState() {
+    try {
+      sessionStorage.setItem('mx-return', JSON.stringify({
+        page: currentPage, search: currentSearch, section: currentSection,
+        category: currentCategory, subcategory: currentSubcategory, status: currentStatus,
+        y: window.scrollY,
+      }));
+    } catch { /* sin storage: se vuelve a la lista base */ }
+  }
+  function restoreReturnState(): number | null {
+    let s: any = null;
+    try {
+      s = JSON.parse(sessionStorage.getItem('mx-return') || 'null');
+      sessionStorage.removeItem('mx-return');
+    } catch { return null; }
+    if (!s) return null;
+    currentSearch = typeof s.search === 'string' ? s.search : '';
+    currentSection = typeof s.section === 'string' ? s.section : '';
+    currentCategory = typeof s.category === 'string' ? s.category : '';
+    currentSubcategory = typeof s.subcategory === 'string' ? s.subcategory : '';
+    currentStatus = typeof s.status === 'string' ? s.status : '';
+    currentPage = Number.isInteger(s.page) && s.page > 0 ? s.page : 1;
+    ($('search') as HTMLInputElement).value = currentSearch;
+    ($('section-filter') as HTMLSelectElement).value = currentSection;
+    const cats = currentSection ? categories.filter((c: any) => c.section_id === currentSection) : categories;
+    populateSelect('category-filter', cats, 'Todas las categorías');
+    ($('category-filter') as HTMLSelectElement).value = currentCategory;
+    const subs = currentCategory ? subcategories.filter((x: any) => x.category_id === currentCategory) : [];
+    populateSelect('subcategory-filter', subs, 'Todas las subcategorías');
+    ($('subcategory-filter') as HTMLSelectElement).value = currentSubcategory;
+    ($('status-filter') as HTMLSelectElement).value = currentStatus;
+    return Number.isFinite(s.y) ? s.y : null;
+  }
+  if (!(window as any).__mxReturnSave) {
+    (window as any).__mxReturnSave = true;
+    document.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest?.('a[title="Matriz"]')) saveReturnState();
+    });
+  }
   function initAdminProducts() {
     const container = document.getElementById('products-table');
     if (!container) return;

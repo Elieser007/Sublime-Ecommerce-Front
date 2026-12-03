@@ -826,3 +826,416 @@ tr:hover .cell-actions {
     flex-shrink: 0;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   MATRIZ ATRIBUTOS × VOLUMEN (página /admin/matriz + pane modal)
+   DUPLICATE STYLE SYSTEM — by design, not a bug.
+
+   Las cards (.mx-card/.mx-row/.mx-volrow/.mx-preview) y el pane del
+   modal (.avm-card/.avm-row) se inyectan vía innerHTML en el cliente.
+   Los estilos scoped de Astro (data-astro-cid) NUNCA aplican a nodos
+   creados por JS — estas reglas globales visten ese markup inyectado.
+   Las copias scoped en matriz.astro / AttributeManager.astro quedan
+   como documentación; el render real lo pinta esto.
+
+   Keep in sync with the template literals when changing classes.
+   ═══════════════════════════════════════════════════════════════ */
+.mx-card {
+  background: rgba(31, 31, 31, 0.3);
+  border: 1px solid rgba(62, 72, 80, 0.2);
+  border-radius: 0px;
+  padding: 16px;
+}
+.mx-card h3 {
+  margin: 0 0 2px;
+  font-size: 18px;
+  color: var(--on-surface);
+}
+.mx-card .mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+.mx-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(62, 72, 80, 0.2);
+}
+.mx-final {
+  font-family: var(--font-mono);
+  color: var(--tertiary);
+  font-weight: 700;
+}
+.mx-preview {
+  margin-top: 12px;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px dashed rgba(62, 72, 80, 0.3);
+  border-radius: 0px;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+.mx-preview b {
+  color: var(--primary);
+}
+/* F1 (S1/S2/S3/S5) — cards por COMBINACIÓN (inyectadas por innerHTML). */
+.mx-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.mx-cfg-card--inactive {
+  opacity: 0.65;
+}
+.mx-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(62, 72, 80, 0.2);
+}
+.mx-exists {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--on-surface);
+  cursor: pointer;
+}
+.mx-exists input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.mx-stock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.mx-stock .form-input--sm {
+  width: 110px;
+}
+/* Ayuda no técnica de la matriz (se inyecta/usa fuera de .mx-configs). */
+.mx-help {
+  margin: 8px 0 0;
+  line-height: 1.6;
+  color: var(--on-surface-variant);
+}
+.mx-help b {
+  color: var(--on-surface);
+}
+/* Texto tenue "(base B + extras E)": solo informativo, nunca editable. */
+.mx-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  opacity: 0.8;
+}
+.mx-card--new {
+  border-style: dashed;
+}
+.mx-new-fields {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.mx-new-field {
+  display: grid;
+  gap: 4px;
+}
+.mx-volrow {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid rgba(62, 72, 80, 0.2);
+}
+.avm-card {
+  background: rgba(31, 31, 31, 0.3);
+  border: 1px solid rgba(62, 72, 80, 0.2);
+  border-radius: 0px;
+  padding: 10px;
+}
+.avm-card h5 {
+  margin: 0 0 2px;
+  color: var(--on-surface);
+  font-size: 14px;
+}
+.avm-card .mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+.avm-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(62, 72, 80, 0.2);
+  font-size: 13px;
+}
+.avm-final {
+  font-family: var(--font-mono);
+  color: var(--tertiary);
+  font-weight: 700;
+}
+.avm-missing {
+  border: 1px dashed rgba(255, 180, 171, 0.5);
+  color: var(--error);
+  border-radius: 0px;
+  padding: 8px;
+  font-size: 12px;
+}
+
+/* Matriz: vista previa por variedad + notas de compatibilidad (inyectadas por JS) */
+.mx-preview {
+  margin-top: 12px;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px dashed rgba(62, 72, 80, 0.3);
+  border-radius: 0px;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+.mx-preview b {
+  color: var(--primary);
+}
+.mx-depnote {
+  margin-top: 8px;
+  border-top: 1px dashed rgba(62, 72, 80, 0.3);
+  padding-top: 8px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+.mx-depnote > div {
+  padding: 2px 0;
+}
+.mx-depnote b {
+  color: var(--on-surface);
+}
+.mx-pill-ok, .mx-pill-no {
+  display: inline-block;
+  padding: 2px 8px;
+  margin: 1px 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  border-radius: 0px;
+  white-space: nowrap;
+}
+.mx-pill-ok {
+  color: #4caf50;
+  border: 1px solid rgba(76, 175, 80, 0.5);
+  background: rgba(76, 175, 80, 0.08);
+}
+.mx-pill-no {
+  color: var(--error);
+  border: 1px solid rgba(255, 180, 171, 0.4);
+  background: rgba(255, 180, 171, 0.06);
+}
+
+/* Dependencias (limitantes) editables dentro del card */
+.mx-dep-edit {
+  margin-top: 10px;
+  border-top: 1px dashed rgba(62, 72, 80, 0.3);
+  padding-top: 8px;
+  display: grid;
+  gap: 6px;
+}
+.mx-dep-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+button.mx-dep {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 8px;
+  margin: 1px 2px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--on-surface-variant);
+  border: 1px dashed rgba(62, 72, 80, 0.5);
+  background: transparent;
+  opacity: .75;
+}
+button.mx-dep.is-on {
+  color: #4caf50;
+  border-color: rgba(76, 175, 80, 0.5);
+  background: rgba(76, 175, 80, 0.08);
+}
+
+/* Borrador sin guardar: borde amarillo para ver qué cambia al Guardar. */
+.mx-dirty {
+  border-color: var(--tertiary) !important;
+  box-shadow: 0 0 0 1px var(--tertiary);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   F1 C7 — COMBINACIONES DECLARADAS (mundo cerrado) en /admin/matriz
+   La tabla se inyecta vía innerHTML: reglas globales, no scoped.
+   ═══════════════════════════════════════════════════════════════ */
+.mx-configs {
+  margin-top: 16px;
+  background: var(--surface-dim);
+  border: 1px solid rgba(62, 72, 80, 0.3);
+  border-radius: 0px;
+  padding: 12px;
+}
+.mx-configs .mx-help {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--on-surface-variant);
+}
+.mx-configs .mx-help b {
+  color: var(--on-surface);
+}
+.mx-config-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+.mx-configs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.mx-configs-table thead th {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--on-surface-variant);
+  background: rgba(31, 31, 31, 0.5);
+  white-space: nowrap;
+}
+.mx-configs-table th,
+.mx-configs-table td {
+  border-bottom: 1px solid rgba(62, 72, 80, 0.25);
+  padding: 8px;
+  text-align: left;
+  vertical-align: middle;
+}
+.mx-configs-table tbody th {
+  font-weight: 600;
+  color: var(--on-surface);
+}
+.mx-configs-table input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.mx-configs-table .form-input--sm {
+  width: 100px;
+}
+.mx-cfg-row.is-undeclared th {
+  color: var(--on-surface-variant);
+  font-weight: 500;
+}
+.mx-cfg-row--inactive {
+  opacity: 0.65;
+}
+.mx-cfg-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  border: 1px solid rgba(62, 72, 80, 0.4);
+  border-radius: 0px;
+  white-space: nowrap;
+  color: var(--on-surface-variant);
+  background: rgba(31, 31, 31, 0.4);
+}
+.mx-cfg-pill--active {
+  color: #4caf50;
+  border-color: rgba(76, 175, 80, 0.5);
+  background: rgba(76, 175, 80, 0.08);
+  font-weight: 600;
+}
+.mx-cfg-pill--sold_out {
+  color: var(--tertiary);
+  border-color: rgba(255, 193, 7, 0.5);
+  background: rgba(255, 193, 7, 0.08);
+  font-weight: 600;
+}
+.mx-cfg-pill--inactive {
+  color: var(--on-surface-variant);
+  border-style: dashed;
+}
+
+/* Editor viejo de exclusiones: SOLO productos legacy (C10). */
+.mx-legacy {
+  margin-top: 16px;
+  border: 1px dashed rgba(62, 72, 80, 0.5);
+  border-radius: 0px;
+  padding: 8px 10px;
+}
+/* Con ≥1 combinación declarada el editor se OCULTA por completo (no colapsado). */
+.mx-legacy[hidden] {
+  display: none;
+}
+.mx-legacy > summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--on-surface-variant);
+}
+.mx-legacy[open] > summary {
+  color: var(--on-surface);
+  margin-bottom: 8px;
+}
+.mx-legacy-inline {
+  margin-top: 10px;
+}
+
+/* Modal "Agregar atributo" (matriz): una característica por vez, sin duplicar módulo. */
+#mx-attr-modal {
+  background: var(--surface, #1a1a1a);
+  color: var(--on-surface, #e8e8e8);
+  border: 1px solid rgba(62, 72, 80, 0.5);
+  padding: 20px;
+  max-width: 420px;
+  width: calc(100vw - 48px);
+  /* Centrado blindado: el UA centra con margin:auto, pero cualquier reset
+     presente o futuro lo rompería y el diálogo caería al flujo del documento. */
+  margin: auto;
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+}
+#mx-attr-modal::backdrop { background: rgba(0, 0, 0, 0.6); }
+#mx-attr-modal h3 { margin: 0 0 12px; }
+#mx-attr-modal .mx-new-field { display: grid; gap: 4px; margin-bottom: 10px; }
+.mx-new-value-row { display: flex; gap: 8px; align-items: center; }
+.mx-new-value-row .form-input,
+.mx-new-value-row .form-select { flex: 1; min-width: 0; }
+.mx-new-mod { margin: 10px 0; }
+.mx-new-mod > summary { cursor: pointer; font-size: 12px; color: var(--on-surface-variant); }
+/* Chips de la combinación en armado. */
+.mx-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.mx-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 6px 4px 10px; border-radius: 999px;
+  border: 1px solid rgba(76, 175, 80, 0.5);
+  background: rgba(76, 175, 80, 0.08);
+  color: var(--on-surface); font-size: 12px;
+}
+.mx-chip button {
+  border: 1px solid rgba(62, 72, 80, 0.5); background: none;
+  color: var(--on-surface-variant); border-radius: 999px;
+  width: 20px; height: 20px; line-height: 1; cursor: pointer;
+}

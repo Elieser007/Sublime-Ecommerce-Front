@@ -8,6 +8,7 @@ import { describe, it, expect } from "vitest";
 import {
   computeFinalPrice,
   isSelectionComplete,
+  isStockSufficient,
   ModuleWithValues,
 } from "./variant-logic";
 
@@ -83,23 +84,20 @@ describe("isSelectionComplete", () => {
     expect(isSelectionComplete(modules, selected)).toBe(false);
   });
 
-  it("treats an all-unavailable module as absent — selection can complete", () => {
-    // A module whose values are ALL unavailable (e.g. every child filtered out
-    // by dependencies) must not permanently block add-to-cart: the backend
-    // filters such values out entirely, so completeness mirrors that by
-    // counting only modules with ≥1 available value.
+  it("a fully blocked module blocks the purchase (mundo cerrado)", () => {
+    // F0 C5: si un módulo no tiene ningún valor disponible, la combinación no
+    // existe: no es "completo", es un producto no comprable.
     const modules = [
       createModule("m1", "Color", [
         { value_id: "v1", label: "Red", raw_value: "#FF0000", available: false },
         { value_id: "v2", label: "Blue", raw_value: "#0000FF", available: false },
       ]),
     ];
-    const selected = new Map<string, string>();
 
-    expect(isSelectionComplete(modules, selected)).toBe(true);
+    expect(isSelectionComplete(modules, new Map<string, string>())).toBe(false);
   });
 
-  it("excludes an all-unavailable module while a selectable module still requires selection", () => {
+  it("a blocked module blocks even when the selectable one is chosen", () => {
     const modules = [
       createModule("m1", "Color", [
         { value_id: "v1", label: "Red", raw_value: "#FF0000", available: true },
@@ -110,10 +108,14 @@ describe("isSelectionComplete", () => {
       ]),
     ];
 
-    // Selectable module unselected → incomplete, even though m2 is excluded.
     expect(isSelectionComplete(modules, new Map<string, string>())).toBe(false);
-    // Both selectable+excluded handled → complete.
-    expect(isSelectionComplete(modules, new Map([["m1", "v1"]]))).toBe(true);
+    expect(isSelectionComplete(modules, new Map([["m1", "v1"]]))).toBe(false);
+  });
+
+  it("a module with no values at all imposes no requirement", () => {
+    const modules = [createModule("m1", "Color", [])];
+
+    expect(isSelectionComplete(modules, new Map<string, string>())).toBe(true);
   });
 
   it("a module with a single available value still requires a selection", () => {
@@ -141,5 +143,33 @@ describe("isSelectionComplete", () => {
 
     expect(isSelectionComplete(legacyModules, new Map<string, string>())).toBe(false);
     expect(isSelectionComplete(legacyModules, new Map([["m1", "v1"]]))).toBe(true);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════
+//  STOCK GATE (F1 C8, S1)
+// ════════════════════════════════════════════════════════════════════
+describe("isStockSufficient", () => {
+  it("treats null/undefined stock as uncontrolled (always enough)", () => {
+    expect(isStockSufficient(null, 999)).toBe(true);
+    expect(isStockSufficient(undefined, 999)).toBe(true);
+  });
+
+  it("requires the declared stock to cover the quantity", () => {
+    expect(isStockSufficient(3, 3)).toBe(true);
+    expect(isStockSufficient(3, 4)).toBe(false);
+  });
+
+  it("blocks a stock-0 tuple", () => {
+    expect(isStockSufficient(0, 1)).toBe(false);
+  });
+
+  it("treats a corrupt stock value as not sellable", () => {
+    expect(isStockSufficient(Number.NaN, 1)).toBe(false);
+  });
+
+  it("sanitizes the quantity (0/negative counts as 1)", () => {
+    expect(isStockSufficient(1, 0)).toBe(true);
+    expect(isStockSufficient(1, -5)).toBe(true);
   });
 });

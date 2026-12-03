@@ -1,13 +1,24 @@
 import { formatPrice } from "./format";
 import type { CartItem } from "./cart-utils";
-import { getEffectivePrice, getItemTotal, getApplicableTier } from "./cart-utils";
+import {
+  getEffectivePrice,
+  getItemTotal,
+  getApplicableTier,
+  getPurchasableItems,
+  isPurchasableItem,
+} from "./cart-utils";
 
 export function formatGuaranies(amount: number): string {
   return formatPrice(amount);
 }
 
 export function buildCartMessage(cart: CartItem[]): string {
-  if (cart.length === 0) {
+  // Mundo cerrado (F1 C8, S1): nunca se ofrece una tupla no declarada (o sin
+  // stock). Los items marcados no comprables quedan fuera del mensaje y del
+  // total; el carrito la muestra marcada para que el cliente lo resuelva.
+  const purchasable = getPurchasableItems(cart);
+
+  if (purchasable.length === 0) {
     return "🛒 Pedido Sublime E-commerce\n\nCarrito vacío";
   }
 
@@ -15,14 +26,27 @@ export function buildCartMessage(cart: CartItem[]): string {
 
   let total = 0;
 
-  cart.forEach((item) => {
+  purchasable.forEach((item) => {
     const unitPrice = getEffectivePrice(item);
     const subtotal = getItemTotal(item);
     total += subtotal;
 
     lines.push(`• ${item.name}`);
 
-    if (item.selected_attributes) {
+    // Combinación declarada: una línea legible con las etiquetas canónicas.
+    // El item guarda la identidad de la tupla; los items viejos siguen cayendo
+    // en el detalle por atributo (comportamiento anterior intacto).
+    const declaredLabels = Array.isArray(item.configuration_labels)
+      ? item.configuration_labels.filter((label) => typeof label === "string" && label.length > 0)
+      : [];
+
+    if (declaredLabels.length > 0) {
+      lines.push(`  🏷️ Combinación: ${declaredLabels.join(" / ")}`);
+      lines.push(`  🔢 Cantidad: ${item.quantity} u.`);
+      if (typeof item.stock === "number" && Number.isFinite(item.stock)) {
+        lines.push(`  📦 Stock disponible: ${item.stock} u.`);
+      }
+    } else if (item.selected_attributes) {
       const attrEntries = Object.values(item.selected_attributes);
       for (const attr of attrEntries) {
         const typeName = attr.type_name || '';
@@ -79,7 +103,9 @@ export function generateWhatsAppUrl(
   cart: CartItem[],
   phone: string
 ): string {
-  if (cart.length === 0) {
+  // Sin items comprables no hay pedido: nunca se arma un link con tuplas no
+  // declaradas ni con items bloqueados por stock.
+  if (getPurchasableItems(cart).length === 0) {
     return "#";
   }
 
@@ -97,6 +123,8 @@ export function calculateCartTotals(cart: CartItem[]): {
   let itemCount = 0;
 
   cart.forEach((item) => {
+    // Los items no comprables no suman al total (ni al conteo del pedido).
+    if (!isPurchasableItem(item)) return;
     subtotal += getItemTotal(item);
     itemCount += item.quantity;
   });

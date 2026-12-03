@@ -98,18 +98,22 @@ describe("[slug].astro — static variant data flow (SSG)", () => {
     expect(detailSource).toContain("recomputeVariants");
   });
 
-  it("no longer fetches /variants at runtime (loadVariants/refreshVariants gone)", () => {
+  it("no longer fetches /variants at render time (loadVariants/refreshVariants gone)", () => {
     expect(detailSource).not.toContain("function loadVariants");
     expect(detailSource).not.toContain("function refreshVariants");
     expect(detailSource).not.toContain("function buildSelectedParam");
     expect(detailSource).not.toContain("loadVariants(currentProduct.id)");
   });
 
-  it("no longer imports getApiUrl into the client script", () => {
-    // The build-time fetch uses getApiUrl in frontmatter, but the browser
-    // script must not resolve a runtime API URL anymore.
+  it("revalidates live only at purchase intent (validateTupleLive), never while rendering", () => {
+    // El bake puede traer stock viejo: al hacer clic en Agregar se revalida
+    // la tupla contra /variants una sola vez. El render/precio/display siguen
+    // siendo 100% locales (sin fetch).
     const scriptBody = detailSource.slice(detailSource.indexOf("<script>"));
-    expect(scriptBody).not.toContain("getApiUrl");
+    expect(scriptBody).toContain("validateTupleLive");
+    expect(scriptBody).toContain("/api/public/products/");
+    const fetches = scriptBody.split("fetch(").length - 1;
+    expect(fetches).toBe(1);
   });
 });
 
@@ -120,16 +124,22 @@ describe("variant-modal.js — baked variant data (SSG)", () => {
   });
 
   it("resolves availability + price client-side", () => {
-    expect(modalSource).toContain("resolveAvailable");
+    // C10: el modal delega en el núcleo de mundo cerrado (que en legacy sigue
+    // aplicando el grafo viejo), en vez de llamar resolveAvailable directo.
+    expect(modalSource).toContain("resolveQuickAddState");
     expect(modalSource).toContain("resolveFinalPrice");
     expect(modalSource).toContain("_applyAvailability");
   });
 
-  it("no longer fetches anything at runtime", () => {
+  it("fetches at most once, only at purchase intent (revalidation)", () => {
+    // Sin fetches de render/refresco: el único fetch permitido es la
+    // revalidación de la tupla al confirmar la compra (el bake puede traer
+    // stock viejo). Sin red se deja pasar: el carrito revalida igual.
     expect(modalSource).not.toContain("_fetchVariants");
     expect(modalSource).not.toContain("_refreshVariants");
-    expect(modalSource).not.toContain("getApiUrl");
-    expect(modalSource).not.toContain("fetch(");
+    expect(modalSource).toContain("_validateTupleLive");
+    const fetches = modalSource.split("fetch(").length - 1;
+    expect(fetches).toBe(1);
   });
 });
 

@@ -103,22 +103,29 @@ class VariantSelector extends HTMLElement {
 
     let sectionsHtml = '';
     for (const mod of sorted) {
-      switch (mod.frontend_component) {
-        case 'SizeSelector':
+      // Acepta PascalCase (seed legacy) y snake_case (admin UI):
+      // sin normalizar, un módulo 'dropdown'/'toggle' caía en default y
+      // quedaba INVISIBLE en la tienda sin ningún error visible.
+      const kind = String(mod.frontend_component || '').toLowerCase().replace(/_/g, '');
+      switch (kind) {
+        case 'sizeselector':
           sectionsHtml += this._renderSizeSelector(mod);
           break;
-        case 'ColorSelector':
+        case 'colorselector':
           sectionsHtml += this._renderColorSelector(mod);
           break;
-        case 'MaterialSelector':
+        case 'materialselector':
+        case 'dropdown':
           sectionsHtml += this._renderMaterialSelector(mod);
           break;
-        case 'VariedadSelector':
+        case 'variedadselector':
           // D1: reuse the size chip renderer — identical markup/ARIA contract;
           // click/keydown handlers are class + module-id driven, so zero new code
           sectionsHtml += this._renderSizeSelector(mod);
           break;
         default:
+          // Nunca invisible: un tipo desconocido (ej. 'toggle') cae a chips.
+          sectionsHtml += this._renderSizeSelector(mod);
           break;
       }
     }

@@ -169,15 +169,17 @@ describe("VariantSelector logic", () => {
       "utf-8"
     );
 
-    it("registers all four module types", () => {
-      expect(wcSource).toContain("case 'SizeSelector'");
-      expect(wcSource).toContain("case 'ColorSelector'");
-      expect(wcSource).toContain("case 'MaterialSelector'");
-      expect(wcSource).toContain("case 'VariedadSelector'");
+    it("registers all four module types plus snake_case aliases", () => {
+      expect(wcSource).toContain("case 'sizeselector'");
+      expect(wcSource).toContain("case 'colorselector'");
+      expect(wcSource).toContain("case 'materialselector'");
+      expect(wcSource).toContain("case 'variedadselector'");
+      expect(wcSource).toContain("'dropdown'");
     });
 
-    it("unknown frontend_component falls to the default break (no partial render)", () => {
-      expect(wcSource).toMatch(/default:\s*break;/);
+    it("unknown frontend_component falls back to chips, never invisible", () => {
+      expect(wcSource).toMatch(/default:[\s\S]*?_renderSizeSelector\(mod\)/);
+      expect(wcSource).not.toMatch(/default:\s*break;/);
     });
   });
 });

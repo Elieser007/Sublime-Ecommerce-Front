@@ -21,20 +21,41 @@
  * - EMPTY_VARIANTS_DATA — no-variant graph fallback.
  */
 
-import { fetchCatalogBatches, type ProductWithDetails } from "./catalog-batch";
+import {
+  fetchCatalogBatches,
+  type BakedConfigurationWithTiers,
+  type ProductWithDetails,
+} from "./catalog-batch";
 import type { BakedModule, VariantDependency } from "./variant-filter";
 
 /** Shape of the baked graph consumed by the variant modal and embedded in the
- * product page as the inert `variants-data` JSON payload. */
+ * product page as the inert `variants-data` JSON payload.
+ *
+ * `configurations` son las combinaciones declaradas (mundo cerrado, F1 C8/S1):
+ * la PDP ofrece SOLO esas tuplas. [] con `hasConfigurations: true` = cerrado
+ * SIN oferta (C10: ninguna tupla activa), que NO es legacy.
+ * `hasConfigurations` es el flag `has_configurations` del catálogo y decide el
+ * mundo; sin flag (payload viejo) se decide por presencia de filas. */
 export interface BakedVariantData {
   modules: BakedModule[];
   dependencies: VariantDependency[];
+  /**
+   * Combinaciones declaradas (mundo cerrado) + `explicit_tiers` por
+   * combinación (contrato B1): precio FINAL fijado por el admin para
+   * (combinación, volumen). `[]`/ausente = precio calculado con la fórmula
+   * actual. La PDP resuelve el precio offline combinando ambos
+   * (`unitPriceForConfiguration`), sin backend.
+   */
+  configurations: BakedConfigurationWithTiers[];
+  hasConfigurations: boolean;
   basePrice: number;
 }
 
 export const EMPTY_VARIANTS_DATA: BakedVariantData = {
   modules: [],
   dependencies: [],
+  configurations: [],
+  hasConfigurations: false,
   basePrice: 0,
 };
 
@@ -61,6 +82,8 @@ export function getCatalogBuildData(apiUrl: string): Promise<CatalogBuildData> {
           {
             modules: p.attributeModules,
             dependencies: p.dependencies,
+            configurations: p.configurations,
+            hasConfigurations: p.hasConfigurations,
             basePrice: p.basePrice,
           },
         ])
