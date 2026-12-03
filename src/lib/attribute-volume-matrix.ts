@@ -546,7 +546,7 @@ export function normalizeExplicitTiers(raw: unknown): ExplicitTier[] {
     const qty = Number(r.min_quantity);
     const price = Number(r.price);
     if (!Number.isInteger(qty) || qty <= 0) continue;
-    if (!Number.isFinite(price) || price <= 0) continue;
+    if (!Number.isFinite(price) || price < 0) continue;
     byQty.set(qty, price);
   }
   return [...byQty.entries()]

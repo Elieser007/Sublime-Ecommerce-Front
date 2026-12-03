@@ -439,7 +439,7 @@ describe("resolveProductGraph · explicit_tiers", () => {
     expect(graph.configurations[0].explicit_tiers).toEqual([]);
   });
 
-  it("una fila explícita basura degrada a [] — nunca un precio 0 (S5)", () => {
+  it("una fila explícita con cantidad inválida se descarta; precio 0 se conserva (contrato back CHECK >= 0)", () => {
     const graph = resolveProductGraph({
       ...base,
       configurations: [
@@ -454,7 +454,7 @@ describe("resolveProductGraph · explicit_tiers", () => {
         },
       ],
     });
-    expect(graph.configurations[0].explicit_tiers).toEqual([]);
+    expect(graph.configurations[0].explicit_tiers).toEqual([{ min_quantity: 6, price: 0 }]);
   });
 
   it("acepta explicit_tiers serializado como JSON string (proxy/CDN)", () => {

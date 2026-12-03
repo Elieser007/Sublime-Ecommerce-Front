@@ -395,7 +395,7 @@ describe('normalizeExplicitTiers (filas B1 tolerantes)', () => {
       { min_quantity: 6, price: 1500 },
       { min_quantity: 1, price: 2000 },
       { min_quantity: 0, price: 1000 },       // cantidad inválida
-      { min_quantity: 3, price: 0 },          // precio 0 = basura (S5)
+      { min_quantity: 3, price: 0 },          // precio 0 válido (promo): lo acepta el back (CHECK >= 0)
       { min_quantity: 2, price: -5 },         // precio negativo
       { min_quantity: 4.5, price: 1000 },     // no entero
       { min_quantity: 12, price: '2500' },    // string numérico
@@ -404,6 +404,7 @@ describe('normalizeExplicitTiers (filas B1 tolerantes)', () => {
     ];
     expect(normalizeExplicitTiers(raw)).toEqual([
       { min_quantity: 1, price: 2000 },
+      { min_quantity: 3, price: 0 },
       { min_quantity: 6, price: 1500 },
       { min_quantity: 12, price: 2500 },
     ]);
