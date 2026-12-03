@@ -1,3 +1,4 @@
+import { getApiUrl } from '../lib/api-url';
 import { addToCartWithOptions, updateCartBadge } from '../lib/cart.js';
 import { explicitTierPrice } from '../lib/attribute-volume-matrix';
 import { escapeHtml, sanitizeUrl } from '../lib/escape-html';
@@ -403,6 +404,29 @@ class VariantModal extends HTMLElement {
     }
   }
 
+  /** Revalida la tupla contra /variants antes de agregar (el bake puede
+   *  estar desactualizado). Sin red se deja pasar: el carrito revalida. */
+  async _validateTupleLive() {
+    const state = this._quickAddState();
+    if (!state.closedWorld || !state.configuration) return true;
+    const key = [...(state.configuration.value_ids || [])].map(String).sort().join('|');
+    try {
+      const res = await fetch(`${getApiUrl()}/api/public/products/${this._productId}/variants`);
+      if (!res.ok) return true;
+      const d = await res.json().catch(() => null);
+      const list = (d && d.data && d.data.configurations) || [];
+      const live = list.find((c) => [...(c.value_ids || [])].map(String).sort().join('|') === key);
+      if (!live) { this._flashConfirmError('Esta combinación ya no está disponible.'); return false; }
+      if (live.stock !== null && live.stock !== undefined && Number(live.stock) < this._quantity) {
+        this._flashConfirmError('Sin stock suficiente para esa cantidad.');
+        return false;
+      }
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
   _recalculatePrice() {
     let basePrice = this._basePrice;
     let tierQty = 0;
@@ -474,7 +498,7 @@ class VariantModal extends HTMLElement {
     badgesEl.innerHTML = this._renderVolumeBadges();
   }
 
-  _handleConfirm() {
+  async _handleConfirm() {
     // Bake-failure fallback: never add a variant product without options.
     if (this._currentVariantUi().showFallbackNotice) return;
 
@@ -494,6 +518,8 @@ class VariantModal extends HTMLElement {
       this._flashConfirmError(blockMessage);
       return;
     }
+    // Revalidación en vivo: el bake puede traer stock viejo.
+    if (!(await this._validateTupleLive())) return;
 
     const selectedAttributes = {};
     for (const [modId, valId] of Object.entries(this._selectedAttributes)) {

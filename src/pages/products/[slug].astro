@@ -287,6 +287,7 @@ const varietyPriceMatrix = tiers.length > 0
     getProductImageUrl,
   } from '../../lib/public-api';
   import { getTierPrice, getTierForQuantity } from '../../lib/price-utils';
+  import { getApiUrl } from '../../lib/api-url';
   import { explicitTierPrice } from '../../lib/attribute-volume-matrix';
   import { buildCartMessage } from '../../lib/whatsapp';
   import { isSelectionComplete } from '../../lib/variant-logic';
@@ -542,6 +543,41 @@ const varietyPriceMatrix = tiers.length > 0
     updateWhatsAppLink(applicableTier);
   }
 
+  /** Revalida la tupla elegida contra /variants antes de agregar al carrito.
+   *  El bake SSG puede traer stock viejo; la autoridad es el backend. */
+  async function validateTupleLive(): Promise<boolean> {
+    const cfg = currentConfiguration();
+    if (!cfg) return false;
+    const key = [...(cfg.value_ids || [])].map(String).sort().join('|');
+    let live: any = null;
+    try {
+      const res = await fetch(`${getApiUrl()}/api/public/products/${currentProduct.id}/variants`);
+      if (!res.ok) return true;
+      const d = await res.json().catch(() => null);
+      const list = (d?.data?.configurations ?? []) as any[];
+      live = list.find((c) => [...(c.value_ids || [])].map(String).sort().join('|') === key);
+    } catch {
+      return true;
+    }
+    if (!live) {
+      flashAddError('Esta combinación ya no está disponible.');
+      return false;
+    }
+    if (live.stock !== null && live.stock !== undefined && Number(live.stock) < selectedQty) {
+      flashAddError('Sin stock suficiente para esa cantidad.');
+      return false;
+    }
+    return true;
+  }
+  function flashAddError(msg: string) {
+    if ($availability) { $availability.textContent = msg; $availability.hidden = false; }
+    if ($addCart) {
+      const prev = $addCart.textContent;
+      $addCart.textContent = msg;
+      setTimeout(() => { if ($addCart && $addCart.textContent === msg) $addCart.textContent = prev || 'Agregar al carrito'; }, 2500);
+    }
+  }
+
   function updateWhatsAppLink(tier: any) {
     if (!$whatsappBtn) return;
 
@@ -628,11 +664,15 @@ const varietyPriceMatrix = tiers.length > 0
     bakeFailed = !!(currentProduct as any)?.bakeFailed;
     variantUi = resolveVariantUiState(currentProduct, currentVariantModules, currentDependencies, bakeFailed);
 
-    $addCart?.addEventListener('click', () => {
+    $addCart?.addEventListener('click', async () => {
       // Bake-failure fallback: never add a variant product without options.
       if (!currentProduct || variantUi.showFallbackNotice) return;
       // Mundo cerrado: sin tupla declarada (o sin stock) no se agrega nada.
       if (!isPurchasableNow()) return;
+      // Revalidación en vivo contra el backend: el bake puede estar
+      // desactualizado (ej. stock agotado después de hornear). Sin red se
+      // deja pasar: el carrito revalida igual al cargar.
+      if (currentClosedWorld && !(await validateTupleLive())) return;
 
       const tierMinQty = selectedTier?.min_quantity || 1;
 
