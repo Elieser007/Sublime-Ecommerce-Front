@@ -17,9 +17,10 @@
  *     por faltar blur: acá fill + Tab dispara el change como un humano)
  *  4. stock vacío = null (sin control)
  *  5. desactivar/reactivar persiste
- *  6. editor viejo de exclusiones queda como legado colapsado
+ *  6. con configs declaradas el editor viejo queda oculto (C10)
  *  7. cobertura real X/Y (declaradas vs cartesiano, con fallback a reglas)
- *  8. destildar elimina y la cobertura vuelve a reglas viejas
+ *  8. destildar elimina, la cobertura vuelve a reglas viejas y el
+ *     editor viejo reaparece (0 configs = legacy)
  */
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { BACKEND_URL, reseedE2E } from "../helpers";
@@ -262,14 +263,13 @@ test("desactivar y reactivar persiste", async ({ page }) => {
   await expect(row2.locator(".mx-cfg-pill--active")).toBeVisible({ timeout: 15_000 });
 });
 
-test("editor viejo queda como legado colapsado con la dependencia", async ({
+test("con combinaciones declaradas el editor viejo queda oculto", async ({
   page,
 }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
   const legacy = page.locator("details.mx-legacy");
   await expect(legacy.first()).toBeAttached();
-  await expect(legacy.first()).not.toHaveAttribute("open", "");
-  await expect(legacy.first()).toContainText(colorNameA);
+  await expect(legacy.first()).toBeHidden();
 });
 
 test("destildar elimina y la cobertura vuelve a reglas viejas", async ({
@@ -281,6 +281,9 @@ test("destildar elimina y la cobertura vuelve a reglas viejas", async ({
   await expect(row.getByText("no existe")).toBeVisible({ timeout: 15_000 });
   expect(await configCount(page.request)).toBe(0);
   await expect(page.locator("#mx-coverage")).toContainText(/3\/4.*reglas viejas/);
+  const legacy = page.locator("details.mx-legacy");
+  await expect(legacy.first()).toBeVisible();
+  await expect(legacy.first()).toContainText(colorNameA);
 });
 
 test("limpia fixture: borra todo lo creado", async ({ page }) => {
