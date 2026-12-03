@@ -111,7 +111,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
               <div class="form-group"><label class="label-sm" for="mx-new-price">Precio unitario ₲</label><input type="number" id="mx-new-price" class="form-input form-input--sm" min="1" placeholder="16000" /></div>
               <div class="form-group"><label class="label-sm">&nbsp;</label><button type="button" class="btn btn--secondary btn--sm" id="mx-add-vol">+ Volumen</button></div>
             </div>
-            <p class="sub" style="font-size:12px">El precio unitario se edita acá pero recién se guarda con el botón Guardar de arriba.</p>
+            <p class="sub" style="font-size:12px">El precio unitario se edita en cada card. Acá solo se agregan o quitan cantidades (con Guardar arriba).</p>
           </section>
         </div>
       </aside>
@@ -145,7 +145,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   .mx-card { background: rgba(31,31,31,.3); border: 1px solid rgba(62,72,80,.2); padding: 16px; }
   .mx-card h3 { margin: 0 0 2px; font-size: 18px; color: var(--on-surface); }
   .mx-card .mono { font-family: var(--font-mono); font-size: 11px; color: var(--on-surface-variant); }
-  .mx-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(62,72,80,.2); }
+  .mx-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(62,72,80,.2); }
   .mx-final { font-family: var(--font-mono); color: var(--tertiary); font-weight: 700; }
   .mx-preview { margin-top: 12px; background: rgba(0,0,0,.4); border: 1px dashed rgba(62,72,80,.3); padding: 12px; font-size: 13px; color: var(--on-surface-variant); }
   .mx-preview b { color: var(--primary); }
@@ -571,17 +571,9 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ? '<p class="attr-empty-state">Sin volúmenes: creá el primero abajo.</p>'
       : at.map((t: any) => `<div class="mx-volrow">
           <span><b>${t.min_quantity}u</b></span>
-          <input type="number" class="form-input form-input--sm${draft.has(`base:${String(t.id)}`) ? ' mx-dirty' : ''}" style="text-align:right" value="${stagedBase(t)}" data-base="${escId(String(t.id))}" aria-label="Precio unitario desde ${t.min_quantity}u (reemplaza la base)" />
+          <span class="sub">(precio en cards)</span>
           <button type="button" class="btn btn--danger btn--sm" data-delvol="${escId(String(t.id))}:${t.min_quantity}" aria-label="Quitar volumen ${t.min_quantity}u">×</button>
         </div>`).join('');
-    box.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', () => {
-      const tid = (inp as HTMLElement).dataset.base!;
-      const t = tiers.find((x: any) => String(x.id) === tid);
-      const p = parseInt((inp as HTMLInputElement).value, 10);
-      if (!t || !Number.isFinite(p) || p <= 0) { err('Precio unitario inválido.'); renderVols(); renderCards(); return; }
-      draft.set(`base:${tid}`, { kind: 'base', tierId: tid, qty: t.min_quantity, price: p });
-      renderVols(); renderCards();
-    }));
     box.querySelectorAll('[data-delvol]').forEach((b) => b.addEventListener('click', async () => {
       const [tid, q] = (b as HTMLElement).dataset.delvol!.split(':');
       if (activeTiers(tiers).length <= 1) { err('Necesitás al menos 1 volumen.'); return; }
@@ -619,7 +611,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             : overrides.find((o) => o.value_id === v.id && o.min_quantity === t.min_quantity);
           const cur = ov ? (ov as any).price_modifier : '';
           return `<div class="mx-row">
-            <span class="mono" title="Precio unitario desde esta cantidad: reemplaza el precio base del producto; el global de la variedad se suma.">${t.min_quantity}u · precio unitario ${fmt(stagedBase(t))}</span>
+            <span class="mono">${t.min_quantity}u ·</span>
+            <input type="number" class="form-input form-input--sm${draft.has(`base:${String(t.id)}`) ? ' mx-dirty' : ''}" style="width:96px;text-align:right" value="${stagedBase(t)}" data-base="${escId(String(t.id))}" title="Precio unitario desde ${t.min_quantity}u: reemplaza el precio base del producto." aria-label="Precio unitario desde ${t.min_quantity}u (reemplaza la base)" />
             <span class="sub" style="font-size:12px" title="Extra que suma esta variedad en este volumen. Vacío = usa el global.">+ extra</span>
             <input type="number" class="form-input form-input--sm${draft.has(`ov:${String(v.id)}:${t.min_quantity}`) ? ' mx-dirty' : ''}" style="width:96px;text-align:right" value="${cur}" placeholder="global" title="Extra de ${esc(v.label)} en ${t.min_quantity}u. Vacío = usa el global." data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} extra en ${t.min_quantity}u, vacío usa el global" />
           </div>`;
@@ -640,6 +633,14 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       const [pm, pv, cm, cv] = (b as HTMLElement).dataset.dep!.split('|');
       const on = (b as HTMLElement).getAttribute('aria-pressed') !== 'true';
       await toggleCell(pm, pv, cm, cv, on);
+    }));
+    grid.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', () => {
+      const tid = (inp as HTMLElement).dataset.base!;
+      const t = tiers.find((x: any) => String(x.id) === tid);
+      const p = parseInt((inp as HTMLInputElement).value, 10);
+      if (!t || !Number.isFinite(p) || p <= 0) { err('Precio unitario inválido.'); renderVols(); renderCards(); return; }
+      draft.set(`base:${tid}`, { kind: 'base', tierId: tid, qty: t.min_quantity, price: p });
+      renderVols(); renderCards();
     }));
     grid.querySelectorAll('[data-cell]').forEach((inp) => inp.addEventListener('change', () => {
       const [vid, q] = (inp as HTMLElement).dataset.cell!.split(':');
