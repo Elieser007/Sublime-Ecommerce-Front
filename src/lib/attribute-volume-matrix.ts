@@ -27,6 +27,11 @@ export interface AssignedValue {
   id: string;
   label: string;
   price_modifier: number;
+  /** Módulo que declara el valor. Agrupa el producto cartesiano de la
+   *  cobertura (`getCoverage`); sin él todos los valores caen en un grupo. */
+  module_id?: string;
+  /** Nombre legible del módulo, solo para el texto de cobertura. */
+  module_name?: string;
   /** Overrides por volumen (additive table attribute_volume_price).
    *  Ausente/vacío = comportamiento actual (modifier global). */
   volume_modifiers?: VolumeModifier[];
@@ -152,32 +157,152 @@ export function unitPriceForTier(
   return finalPrice(tierPrice, sumModifiers(values, tierQty));
 }
 
+/** Allowlist de combinaciones: fila de `attribute_dependencies` tras la
+ *  migración de F0 C2 (sin comodín `child_value_id NULL`). */
+export interface CoverageDependency {
+  parent_module_id: string;
+  parent_value_id: string;
+  child_module_id: string;
+  child_value_id: string | null;
+}
+
 export interface Coverage {
+  /** Producto cartesiano de los valores asignados (todas las combinaciones
+   *  posibles de los módulos del producto). */
   total: number;
+  /** Tuplas que las allowlists actuales permiten ("declaradas"). */
   ok: number;
+  /** Tuplas del cartesiano que ninguna allowlist declara. */
   missing: number;
+  /** El producto tiene al menos un volumen activo (dimensión de precio). */
   hasTiers: boolean;
   hasValues: boolean;
+  /** Etiquetas legibles de las combinaciones no declaradas (máx 20). */
+  undeclared: string[];
+  /** `true` si el cartesiano superó el tope de enumeración y los conteos son
+   *  parciales (productos absurdamente grandes). */
+  truncated: boolean;
+}
+
+/** Tope de tuplas enumeradas: evita explotar el render del admin. */
+const COVERAGE_MAX_TUPLES = 4000;
+/** Tope de combinaciones listadas como "falta declarar". */
+const COVERAGE_MAX_UNDECLARED = 20;
+
+/** Un grupo de valores por módulo (orden de aparición preservado). */
+type CoverageGroup = { key: string; name: string; values: AssignedValue[] };
+
+function coverageGroups(values: AssignedValue[]): CoverageGroup[] {
+  const groups = new Map<string, CoverageGroup>();
+  for (const v of values || []) {
+    if (!v || !v.id) continue;
+    const key = v.module_id ?? '';
+    const group = groups.get(key) ?? {
+      key,
+      name: v.module_name ?? v.module_id ?? '',
+      values: [],
+    };
+    group.values.push(v);
+    groups.set(key, group);
+  }
+  return [...groups.values()].filter((g) => g.values.length > 0);
+}
+
+function tupleLabel(group: CoverageGroup, value: AssignedValue): string {
+  return group.name ? `${group.name}: ${value.label}` : value.label;
 }
 
 /**
- * Con el modelo actual no hay huecos calculables: cada par
- * (valor × tier) tiene precio final. Hay "hueco" solo si faltan
- * tiers o valores, o si un tier tiene precio inválido.
+ * Una tupla es válida solo si ninguna allowlist la excluye. Por cada par
+ * (módulo padre, valor padre) elegido en la tupla: si hay filas para un
+ * módulo hijo presente en la tupla, el valor elegido debe estar entre los
+ * `child_value_id` explícitos. Las filas comodín (`child_value_id NULL`) no
+ * declaran nada (F0 C2): dejan el conjunto permitido vacío.
  */
-export function getCoverage(tiers: VolumeTier[], values: AssignedValue[]): Coverage {
-  const at = activeTiers(tiers);
-  const total = at.length * (values || []).length;
-  let ok = 0;
-  if (at.length > 0 && (values || []).length > 0) {
-    ok = total; // todo par computa finalPrice sin excepción
+function tuplePermitted(tuple: Map<string, string>, deps: CoverageDependency[]): boolean {
+  for (const [parentModuleId, parentValueId] of tuple) {
+    const byChild = new Map<string, Set<string>>();
+    for (const d of deps) {
+      if (!d || d.parent_module_id !== parentModuleId || d.parent_value_id !== parentValueId) continue;
+      // Un módulo nunca se restringe a sí mismo; el hijo debe estar en la tupla.
+      if (d.child_module_id === parentModuleId || !tuple.has(d.child_module_id)) continue;
+      const allowed = byChild.get(d.child_module_id) ?? new Set<string>();
+      if (d.child_value_id) allowed.add(String(d.child_value_id));
+      byChild.set(d.child_module_id, allowed);
+    }
+    for (const [childModuleId, allowed] of byChild) {
+      if (!allowed.has(String(tuple.get(childModuleId)))) return false;
+    }
   }
+  return true;
+}
+
+/**
+ * Cobertura real del mundo cerrado: tuplas PERMITIDAS por las allowlists
+ * actuales contra el producto cartesiano de los valores asignados al producto.
+ *
+ * Ya no hay "✓" ficticio: `ok === total` solo si cada combinación posible está
+ * declarada. `undeclared` devuelve las combinaciones que faltan declarar, para
+ * que el admin vea qué le queda por cargar.
+ *
+ * Los volúmenes no multiplican el conteo: el resultado se mide en tuplas de
+ * valores (la dimensión de precio la cubre `hasTiers`).
+ */
+export function getCoverage(
+  tiers: VolumeTier[],
+  values: AssignedValue[],
+  dependencies: CoverageDependency[] = []
+): Coverage {
+  const at = activeTiers(tiers);
+  const groups = coverageGroups(values);
+  const deps = (dependencies || []).filter((d) => !!d);
+  const result: Coverage = {
+    total: 0,
+    ok: 0,
+    missing: 0,
+    hasTiers: at.length > 0,
+    hasValues: groups.length > 0,
+    undeclared: [],
+    truncated: false,
+  };
+  if (groups.length === 0) return result;
+
+  const undeclared: string[] = [];
+  let total = 0;
+  let ok = 0;
+
+  const walk = (index: number, tuple: Map<string, string>, labels: string[]): void => {
+    if (total >= COVERAGE_MAX_TUPLES) {
+      result.truncated = true;
+      return;
+    }
+    if (index === groups.length) {
+      total++;
+      if (tuplePermitted(tuple, deps)) {
+        ok++;
+      } else if (undeclared.length < COVERAGE_MAX_UNDECLARED) {
+        undeclared.push(labels.join(' + '));
+      }
+      return;
+    }
+    const group = groups[index];
+    for (const value of group.values) {
+      tuple.set(group.key, String(value.id));
+      labels.push(tupleLabel(group, value));
+      walk(index + 1, tuple, labels);
+      labels.pop();
+      tuple.delete(group.key);
+      if (result.truncated) return;
+    }
+  };
+  walk(0, new Map<string, string>(), []);
+
   return {
+    ...result,
     total,
     ok,
     missing: total - ok,
-    hasTiers: at.length > 0,
-    hasValues: (values || []).length > 0,
+    undeclared,
   };
 }
 

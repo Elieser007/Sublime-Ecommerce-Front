@@ -23,7 +23,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     <div class="admin-header">
       <div>
         <h1 class="headline-lg-mobile">Matriz variedad × volumen</h1>
-        <p class="body-md admin-subtitle">Precio final de cada variedad en cada volumen. La celda vacía usa el global: ninguna combinación queda sin precio.</p>
+        <p class="body-md admin-subtitle">Precio final de cada variedad en cada volumen. La celda vacía usa el global: ninguna variedad queda sin precio.</p>
       </div>
     </div>
 
@@ -58,29 +58,26 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
               </div>
             </div>
           </section>
-          <section aria-label="Reglas de combinación" style="margin-top:16px">
-            <h2 class="label-sm">Combinaciones</h2>
-            <p class="sub" style="font-size:12px">Se tildan en cada card, junto al precio. Lo destildado no se podrá elegir junto en la tienda y se guarda al instante.</p>
-            <details id="mx-dep-adv" style="margin-top:8px">
-              <summary class="label-sm" style="cursor:pointer">Avanzado: reglas (opcional)</summary>
+          <section aria-label="Dependencias" style="margin-top:16px">
+            <h2 class="label-sm">Dependencias (limitantes)</h2>
+            <p class="sub" style="font-size:12px">Marcá qué valores vale cada variedad. Lo destildado no se podrá elegir junto en la tienda y se guarda al instante. Ej.: si Material PINO solo vale en Talle M y L, destildá el resto.</p>
+            <p class="mx-rule"><b>SI</b> <select id="mx-dep-pmod" class="form-select" aria-label="Módulo padre"><option value="">…</option></select> <b>ES</b> <select id="mx-dep-pval" class="form-select" aria-label="Valor padre" disabled><option value="">…</option></select> <b>→ EN</b> <select id="mx-dep-cmod" class="form-select" aria-label="Módulo hijo"><option value="">…</option></select> <b>SOLO EXISTEN:</b> <span id="mx-dep-cvals" class="mx-rulevals"><span class="attr-empty-state">elegí el módulo hijo</span></span> <button type="button" class="btn btn--secondary btn--sm" id="mx-dep-add">Crear regla</button></p>
               <div id="mx-deps" style="margin-top:8px"><p class="attr-empty-state">—</p></div>
-              <p class="mx-rule">Si <select id="mx-dep-pmod" class="form-select" aria-label="Módulo padre"><option value="">…</option></select> es <select id="mx-dep-pval" class="form-select" aria-label="Valor padre" disabled><option value="">…</option></select> → en <select id="mx-dep-cmod" class="form-select" aria-label="Módulo hijo"><option value="">…</option></select> solo vale <span id="mx-dep-cvals" class="mx-rulevals"><span class="attr-empty-state">todo</span></span> <button type="button" class="btn btn--secondary btn--sm" id="mx-dep-add">Crear regla</button></p>
-              <p class="sub" style="font-size:12px">Solo si la tabla de tildes no alcanza. Si no creás reglas, vale todo lo tildado arriba. Sin tildar valores, valen todos los del módulo hijo.</p>
+              <p class="sub" style="font-size:12px">Solo si las tildes no alcanzan. Si no creás reglas, vale todo lo asignado arriba. Solo se ofrecen valores asignados a este producto y hay que tildar al menos uno: no se crean reglas comodín.</p>
               <p class="form-error" id="mx-dep-err"></p>
-            </details>
           </section>
         </div>
         <div class="mx-pane" id="mx-pane-vol" role="tabpanel" aria-labelledby="mx-tab-vol" hidden>
           <section aria-label="Volúmenes">
             <h2 class="label-sm">Volumen · precios por cantidad</h2>
-            <p class="sub" style="font-size:12px">Escalones de cantidad: desde esa cantidad rige su precio base (ej. 6u → ₲225.000).</p>
+            <p class="sub" style="font-size:12px">Escalones de cantidad: desde esa cantidad rige el precio unitario — <b>reemplaza</b> el precio base del producto (ej. 6u → ₲225.000 c/u). El global de cada variedad se suma encima.</p>
             <div id="mx-vols"><p class="attr-empty-state">—</p></div>
             <div class="form-row" style="margin-top:8px">
               <div class="form-group"><label class="label-sm" for="mx-new-qty">Desde (u.)</label><input type="number" id="mx-new-qty" class="form-input form-input--sm" min="1" placeholder="48" /></div>
-              <div class="form-group"><label class="label-sm" for="mx-new-price">Base ₲</label><input type="number" id="mx-new-price" class="form-input form-input--sm" min="1" placeholder="16000" /></div>
+              <div class="form-group"><label class="label-sm" for="mx-new-price">Precio unitario ₲</label><input type="number" id="mx-new-price" class="form-input form-input--sm" min="1" placeholder="16000" /></div>
               <div class="form-group"><label class="label-sm">&nbsp;</label><button type="button" class="btn btn--secondary btn--sm" id="mx-add-vol">+ Volumen</button></div>
             </div>
-            <p class="sub" style="font-size:12px">La base se edita acá pero recién se guarda con el botón Guardar de arriba.</p>
+            <p class="sub" style="font-size:12px">El precio unitario se edita acá pero recién se guarda con el botón Guardar de arriba.</p>
           </section>
         </div>
       </aside>
@@ -92,7 +89,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           <button type="button" class="btn btn--secondary btn--sm" id="mx-discard" hidden>Descartar</button>
           <button type="button" class="btn btn--primary btn--sm" id="mx-save" disabled>Guardar</button>
         </div>
-        <p class="sub" id="mx-legend" style="font-size:12px">El <b>global</b> se suma al precio en todos los volúmenes (se edita en el lateral). La <b>celda vacía</b> usa el global. Lo que cambies antes de Guardar queda marcado.</p>
+        <p class="sub" id="mx-legend" style="font-size:12px">El <b>global</b> se suma al precio en todos los volúmenes (se edita en el lateral). La <b>base</b> de cada volumen <b>reemplaza</b> el precio base del producto. La <b>celda vacía</b> usa el global. Lo que cambies antes de Guardar queda marcado.</p>
         <div class="mx-grid" id="mx-cards"><p class="attr-empty-state">Elegí un producto para ver sus variedades.</p></div>
       </div>
     </div>
@@ -120,7 +117,10 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   .mx-preview b { color: var(--primary); }
   .mx-rule { line-height: 2.4; color: var(--on-surface-variant); font-size: 14px; }
   .mx-rule .form-select { width: auto; max-width: 100%; display: inline-block; padding: 6px 8px; margin: 0 2px; }
-  .mx-rulevals { display: inline; }
+  .mx-rulevals { display: inline-flex; flex-wrap: wrap; gap: 6px; vertical-align: middle; }
+  .mx-rulevals .mx-valpill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border: 1px solid rgba(62,72,80,.4); border-radius: 999px; font-size: 12px; cursor: pointer; color: var(--on-surface-variant); background: rgba(31,31,31,.4); }
+  .mx-rulevals .mx-valpill:has(input:checked) { color: #4caf50; border-color: rgba(76,175,80,.6); background: rgba(76,175,80,.1); font-weight: 600; }
+  .mx-rulevals .mx-valpill input { accent-color: var(--primary); width: 14px; height: 14px; margin: 0; }
   .mx-mx { border-collapse: collapse; font-size: 12px; margin-top: 8px; }
   .mx-mx th, .mx-mx td { border: 1px solid rgba(62,72,80,.3); padding: 6px 8px; text-align: center; }
   .mx-mx thead th { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; color: var(--on-surface-variant); background: rgba(31,31,31,.5); }
@@ -170,20 +170,33 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   }
 
   function valuesFlat(): any[] {
-    return modules.flatMap((m: any) => (m.values || []).map((v: any) => ({ ...v, module_id: m.module_id, module_name: m.name })));
+    return modules.flatMap((m: any) => (m.values || []).map((v: any) => ({ ...v, module_id: m.module_id, module_name: m.module_name })));
   }
 
   function paintCoverage() {
     paintDraft();
     const b = $('mx-coverage');
     if (!b) return;
-    const at = activeTiers(tiers);
-    const vals = valuesFlat();
-    const total = at.length * vals.length;
-    b.textContent = total === 0
-      ? `0 — faltan ${at.length === 0 ? 'volúmenes' : 'variedades'}`
-      : `${total}/${total} ✓`;
-    b.title = 'Todas las combinaciones tienen precio (propio o global)';
+    // Cobertura real (F0 C3): tuplas declaradas por las allowlists actuales
+    // contra el producto cartesiano de los valores asignados al producto.
+    const cov = getCoverage(tiers, valuesFlat(), allDeps);
+    if (!cov.hasValues) {
+      b.textContent = '0 — faltan variedades';
+      b.title = 'Asigná variedades al producto para calcular la cobertura.';
+      return;
+    }
+    if (!cov.hasTiers) {
+      b.textContent = '0 — faltan volúmenes';
+      b.title = 'Creá al menos un volumen activo para calcular la cobertura.';
+      return;
+    }
+    b.textContent = cov.missing > 0
+      ? `${cov.ok}/${cov.total} declaradas · faltan ${cov.missing}`
+      : `${cov.ok}/${cov.total} declaradas`;
+    const hidden = cov.missing - cov.undeclared.length;
+    b.title = cov.missing > 0
+      ? `Falta declarar en las reglas: ${cov.undeclared.join(' · ')}${hidden > 0 ? ` · y ${hidden} más` : ''}`
+      : 'Todas las combinaciones posibles del producto están declaradas.';
   }
 
   async function loadAll() {
@@ -333,34 +346,53 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     renderCards();
   }
   function fillDepModules() {
-    const opts = modules.map((m: any) => `<option value="${escId(m.module_id)}">${esc(m.module_name)}</option>`).join('');
-    for (const id of ['mx-dep-pmod', 'mx-dep-cmod']) {
-      const sel = $(id) as HTMLSelectElement;
-      if (!sel) continue;
-      const html = '<option value="">…</option>' + opts;
-      if (sel.dataset.opts !== html) { sel.innerHTML = html; sel.dataset.opts = html; }
+    // El hijo nunca ofrece el módulo ya elegido como padre (y viceversa).
+    const pSel = $('mx-dep-pmod') as HTMLSelectElement | null;
+    const cSel = $('mx-dep-cmod') as HTMLSelectElement | null;
+    const pVal = pSel?.value || '';
+    const cVal = cSel?.value || '';
+    const optsFor = (exclude: string) => '<option value="">…</option>' +
+      modules.filter((m: any) => m.module_id !== exclude)
+        .map((m: any) => `<option value="${escId(m.module_id)}">${esc(m.module_name)}</option>`).join('');
+    if (pSel) {
+      const html = optsFor(cVal);
+      if (pSel.dataset.opts !== html + '|' + pVal) {
+        pSel.innerHTML = html;
+        pSel.value = pVal;
+        pSel.dataset.opts = html + '|' + pVal;
+      }
+    }
+    if (cSel) {
+      const html = optsFor(pVal);
+      if (cSel.dataset.opts !== html + '|' + cVal) {
+        cSel.innerHTML = html;
+        if (pVal && cVal === pVal) {
+          cSel.value = '';
+          const box = $('mx-dep-cvals');
+          if (box) box.innerHTML = '<span class="attr-empty-state">elegí el módulo hijo</span>';
+        } else {
+          cSel.value = cVal;
+        }
+        cSel.dataset.opts = html + '|' + cSel.value;
+      }
     }
   }
-  function depValues(moduleId: string): Promise<any[]> {
-    if (!moduleId) return Promise.resolve([]);
-    return fetch(`${API_URL}/api/admin/attributes/values?module_id=${moduleId}`, { credentials: 'include' })
-      .then((res) => res.ok ? res.json() : { data: [] })
-      .then((d: any) => d.data || [])
-      .catch(() => []);
-  }
+  // F0 C1: el creador de reglas solo ofrece valores ASIGNADOS al producto, no
+  // el catálogo global del módulo (eso generaba reglas fantasma).
   function mxValuesOf(moduleId: string): any[] {
     return (modules.find((m: any) => m.module_id === moduleId)?.values || []);
   }
-  // Combinaciones ahora se editan en los cards (combEditorFor).
+  // Dependencias ahora se editan en los cards (depEditorFor).
   function mxRowsFor(parentValueId: string, childModuleId: string): any[] {
     return allDeps.filter((d: any) => d.parent_value_id === parentValueId && d.child_module_id === childModuleId);
   }
   function mxAllowed(parentValueId: string, childModuleId: string): Set<string> | null {
-    // null = todo permitido (sin filas, o fila comodín).
+    // null = todo permitido (no hay filas declaradas para este par).
     const rows = mxRowsFor(parentValueId, childModuleId);
     if (rows.length === 0) return null;
-    if (rows.some((d: any) => !d.child_value_id)) return null;
-    return new Set(rows.map((d: any) => String(d.child_value_id)));
+    // F0 C2: `child_value_id NULL` ya no significa "todo vale"; se ignora.
+    // Un par cuyas únicas filas son comodines no declara ningún valor.
+    return new Set(rows.filter((d: any) => d.child_value_id).map((d: any) => String(d.child_value_id)));
   }
   async function mxPost(pm: string, pv: string, cm: string, cv: string | null): Promise<boolean> {
     const res = await fetch(`${API_URL}/api/admin/attributes/dependencies`, {
@@ -378,9 +410,9 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     const childVals = mxValuesOf(cm);
     if (on) {
       const rows = mxRowsFor(pv, cm);
-      if (rows.length === 0 || rows.some((d: any) => !d.child_value_id)) return; // ya permitido
+      if (rows.length === 0) return; // sin filas ya está permitido
       const childIds = mxValuesOf(cm).map((v: any) => String(v.id));
-      const would = new Set([...rows.map((d: any) => String(d.child_value_id)), cv]);
+      const would = new Set([...rows.filter((d: any) => d.child_value_id).map((d: any) => String(d.child_value_id)), cv]);
       if (childIds.length > 0 && childIds.every((id: string) => would.has(id))) {
         for (const r of rows) await mxDelete(r.id); // vuelve a estado limpio: sin filas = todo vale
       } else if (!(await mxPost(pm, pv, cm, cv))) err('No se pudo tildar (¿duplicado?).');
@@ -388,7 +420,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       const allowed = mxAllowed(pv, cm);
       const rest = (allowed === null ? childVals.map((v: any) => String(v.id)) : [...allowed]).filter((id: string) => id !== cv);
       if (rest.length === 0) {
-        err('Dejá al menos una combinación: no se puede destildar todo.');
+        err('Dejá al menos un valor permitido: no se puede destildar todo.');
         renderCards();
         return;
       }
@@ -408,16 +440,17 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   function otherModules(moduleId: string): any[] {
     return modules.filter((m: any) => m.module_id !== moduleId && ((m.values || []).length > 0));
   }
-  function combEditorFor(moduleId: string, valueId: string, label: string): string {
+  function depEditorFor(moduleId: string, valueId: string, label: string): string {
     const others = otherModules(moduleId);
     if (others.length === 0) return '';
-    return `<div class="mx-comb-edit"><p class="sub" style="font-size:12px"><b>${esc(label)}</b> combina con:</p>` + others.map((om: any) => {
+    // Solo afirmaciones a la vista: únicamente lo permitido, en verde.
+    return `<div class="mx-dep-edit"><p class="sub" style="font-size:12px"><b>${esc(label)}</b> solo permite en:</p>` + others.map((om: any) => {
       const allowed = mxAllowed(String(valueId), om.module_id);
-      const pills = (om.values || []).map((ov: any) => {
-        const on = allowed === null || allowed.has(String(ov.id));
-        return `<button type="button" class="mx-comb${on ? ' is-on' : ''}" aria-pressed="${on}" data-comb="${escId(String(moduleId))}|${escId(String(valueId))}|${escId(String(om.module_id))}|${escId(String(ov.id))}" title="${on ? 'Tocar para no combinar' : 'Tocar para combinar'}">${on ? '✓' : '✗'} ${esc(ov.label)}</button>`;
-      }).join(' ');
-      return `<div class="mx-comb-row"><span class="mono">En ${esc(om.module_name)}:</span> ${pills}</div>`;
+      const vals = (om.values || []).filter((ov: any) => allowed === null || allowed.has(String(ov.id)));
+      const pills = vals.length === 0
+        ? '<span class="attr-empty-state">—</span>'
+        : vals.map((ov: any) => `<button type="button" class="mx-dep is-on" aria-pressed="true" data-dep="${escId(String(moduleId))}|${escId(String(valueId))}|${escId(String(om.module_id))}|${escId(String(ov.id))}" title="Tocar para no permitir">✓ ${esc(ov.label)}</button>`).join(' ');
+      return `<div class="mx-dep-row"><span class="mono">En ${esc(om.module_name)} solo existen:</span> ${pills}</div>`;
     }).join('') + `</div>`;
   }
   function incomingNoteFor(moduleId: string, valueId: string): string {
@@ -433,7 +466,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     }
     const byParent = new Map<string, { name: string, ok: string[], no: string[] }>();
     for (const g of groups.values()) {
-      const allowed = g.rows.some((d: any) => !d.child_value_id || String(d.child_value_id) === valueId);
+      const allowed = g.rows.some((d: any) => d.child_value_id && String(d.child_value_id) === valueId);
       const b = byParent.get(g.pm) || { name: g.name, ok: [] as string[], no: [] as string[] };
       (allowed ? b.ok : b.no).push(g.val);
       byParent.set(g.pm, b);
@@ -443,7 +476,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       const pills = b.ok.map((v) => `<span class="mx-pill-ok">✓ ${esc(v)}</span>`).join(' ') +
         (b.ok.length && b.no.length ? ' ' : '') +
         b.no.map((v) => `<span class="mx-pill-no">✗ ${esc(v)}</span>`).join(' ');
-      lines.push(`Desde <b>${esc(b.name)}</b> te eligen: ${pills}`);
+      lines.push(`Desde <b>${esc(b.name)}</b> te permiten: ${pills}`);
     }
     return lines.length === 0 ? '' : `<div class="mx-depnote">${lines.map((o) => `<div>🔗 ${o} <span class="sub">(se cambia en su card)</span></div>`).join('')}</div>`;
   }
@@ -455,14 +488,14 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ? '<p class="attr-empty-state">Sin volúmenes: creá el primero abajo.</p>'
       : at.map((t: any) => `<div class="mx-volrow">
           <span><b>${t.min_quantity}u</b></span>
-          <input type="number" class="form-input form-input--sm${draft.has(`base:${String(t.id)}`) ? ' mx-dirty' : ''}" style="text-align:right" value="${stagedBase(t)}" data-base="${escId(String(t.id))}" aria-label="Base ${t.min_quantity}u" />
+          <input type="number" class="form-input form-input--sm${draft.has(`base:${String(t.id)}`) ? ' mx-dirty' : ''}" style="text-align:right" value="${stagedBase(t)}" data-base="${escId(String(t.id))}" aria-label="Precio unitario desde ${t.min_quantity}u (reemplaza la base)" />
           <button type="button" class="btn btn--danger btn--sm" data-delvol="${escId(String(t.id))}:${t.min_quantity}" aria-label="Quitar volumen ${t.min_quantity}u">×</button>
         </div>`).join('');
     box.querySelectorAll('[data-base]').forEach((inp) => inp.addEventListener('change', () => {
       const tid = (inp as HTMLElement).dataset.base!;
       const t = tiers.find((x: any) => String(x.id) === tid);
       const p = parseInt((inp as HTMLInputElement).value, 10);
-      if (!t || !Number.isFinite(p) || p <= 0) { err('Base inválida.'); renderVols(); renderCards(); return; }
+      if (!t || !Number.isFinite(p) || p <= 0) { err('Precio unitario inválido.'); renderVols(); renderCards(); return; }
       draft.set(`base:${tid}`, { kind: 'base', tierId: tid, qty: t.min_quantity, price: p });
       renderVols(); renderCards();
     }));
@@ -491,8 +524,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     grid.innerHTML = vals.map((v: any, i: number) => `
       <article class="mx-card">
         <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
-          <div><h3>${esc(v.label)}</h3>
-          <p class="mono" title="Se suma al precio en todos los volúmenes. Se edita en el lateral (Atributos).">${esc(v.module_name || '')} · global ${fmt(Number(v.price_modifier) || 0)}</p></div>
+          <div><h3>${esc(v.module_name || '')}: ${esc(v.label)}</h3>
+          <p class="mono" title="Se suma al precio en todos los volúmenes. Se edita en el lateral (Atributos).">global ${fmt(Number(v.price_modifier) || 0)}</p></div>
           <button type="button" class="btn btn--danger btn--sm" data-delvar="${escId(String(v.module_id))}:${escId(String(v.id))}" title="Quitar esta variedad del producto" aria-label="Quitar variedad ${esc(v.label)}">×</button>
         </div>
         ${at.map((t) => {
@@ -503,7 +536,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             : overrides.find((o) => o.value_id === v.id && o.min_quantity === t.min_quantity);
           const cur = ov ? (ov as any).price_modifier : '';
           return `<div class="mx-row">
-            <span class="mono">${t.min_quantity}u · base ${fmt(stagedBase(t))}</span>
+            <span class="mono" title="Precio unitario desde esta cantidad: reemplaza el precio base del producto; el global de la variedad se suma.">${t.min_quantity}u · precio unitario ${fmt(stagedBase(t))}</span>
             <input type="number" class="form-input form-input--sm${draft.has(`ov:${String(v.id)}:${t.min_quantity}`) ? ' mx-dirty' : ''}" style="width:96px;text-align:right" value="${cur}" placeholder="${Number(v.price_modifier) || 0}" data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} ${t.min_quantity}u override" />
           </div>`;
         }).join('')}
@@ -511,7 +544,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           const unit = finalPrice(stagedBase(t), modOf(String(v.id), t.min_quantity, Number(v.price_modifier) || 0));
           return `${t.min_quantity}u <span class="mx-final">${fmt(unit)}</span>`;
         }).join(' · ')}</div>
-        ${combEditorFor(String(v.module_id), String(v.id), String(v.label))}
+        ${depEditorFor(String(v.module_id), String(v.id), String(v.label))}
         ${incomingNoteFor(String(v.module_id), String(v.id))}
       </article>`).join('');
     grid.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', async () => {
@@ -520,8 +553,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, { method: 'DELETE', credentials: 'include' });
       await loadAll();
     }));
-    grid.querySelectorAll('[data-comb]').forEach((b) => b.addEventListener('click', async () => {
-      const [pm, pv, cm, cv] = (b as HTMLElement).dataset.comb!.split('|');
+    grid.querySelectorAll('[data-dep]').forEach((b) => b.addEventListener('click', async () => {
+      const [pm, pv, cm, cv] = (b as HTMLElement).dataset.dep!.split('|');
       const on = (b as HTMLElement).getAttribute('aria-pressed') !== 'true';
       await toggleCell(pm, pv, cm, cv, on);
     }));
@@ -660,17 +693,18 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       const vs = $('mx-dep-pval') as HTMLSelectElement;
       vs.disabled = !mid;
       vs.innerHTML = '<option value="">…</option>' +
-        (await depValues(mid)).map((v: any) => `<option value="${escId(v.id)}">${esc(v.label)}</option>`).join('');
+        mxValuesOf(mid).map((v: any) => `<option value="${escId(v.id)}">${esc(v.label)}</option>`).join('');
+      fillDepModules(); // el hijo ya no ofrece el módulo padre elegido
     });
     $('mx-dep-cmod')?.addEventListener('change', async (e) => {
       const mid = (e.target as HTMLSelectElement).value;
       const box = $('mx-dep-cvals');
       if (!box) return;
-      if (!mid) { box.innerHTML = '<span class="attr-empty-state">todo</span>'; return; }
-      const vs = await depValues(mid);
+      if (!mid) { box.innerHTML = '<span class="attr-empty-state">elegí el módulo hijo</span>'; return; }
+      const vs = mxValuesOf(mid);
       box.innerHTML = vs.length === 0
-        ? '<span class="attr-empty-state">sin valores</span>'
-        : vs.map((v: any) => `<label class="attr-checklist-item" style="display:inline-flex;margin-right:10px"><input type="checkbox" name="mxChildValues" value="${escId(v.id)}" /> ${esc(v.label)}</label>`).join('');
+        ? '<span class="attr-empty-state">sin valores asignados</span>'
+        : vs.map((v: any) => `<label class="mx-valpill"><input type="checkbox" name="mxChildValues" value="${escId(v.id)}" /> ${esc(v.label)}</label>`).join('');
     });
     $('mx-dep-add')?.addEventListener('click', async () => {
       const pmod = ($('mx-dep-pmod') as HTMLSelectElement)?.value;
@@ -681,13 +715,17 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       if (!pmod || !pval || !cmod) { if (cerr) cerr.textContent = 'Completá módulo y valor padre, y módulo hijo.'; return; }
       if (pmod === cmod) { if (cerr) cerr.textContent = 'El hijo debe ser distinto del padre.'; return; }
       const checked = [...document.querySelectorAll('input[name="mxChildValues"]:checked')] as HTMLInputElement[];
-      const childIds = checked.map((c) => c.value);
-      const targets = childIds.length > 0 ? childIds : [null];
+      // F0 C1/C2: sin comodín. Una regla sin valores tildados no declara nada,
+      // así que se exige al menos un valor asignado al producto.
+      if (checked.length === 0) {
+        if (cerr) cerr.textContent = 'Tildá al menos un valor: solo existe lo declarado.';
+        return;
+      }
       let fails = 0;
-      for (const cid of targets) {
+      for (const c of checked) {
         const res = await fetch(`${API_URL}/api/admin/attributes/dependencies`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-          body: JSON.stringify({ parent_module_id: pmod, parent_value_id: pval, child_module_id: cmod, child_value_id: cid }),
+          body: JSON.stringify({ parent_module_id: pmod, parent_value_id: pval, child_module_id: cmod, child_value_id: c.value }),
         });
         if (!res.ok) fails++;
       }

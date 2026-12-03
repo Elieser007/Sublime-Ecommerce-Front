@@ -13,8 +13,11 @@
  *   restriction rows and none of them allow it:
  *   - depsForThisValue = relevantDeps where parent_module_id/value matches a selection
  *   - no deps for a given parent → that parent imposes no restriction
- *   - otherwise isAllowed = some dep where child_value_id is null (entire child
- *     module allowed) or equals the value id
+ *   - otherwise isAllowed = some dep whose child_value_id equals the value id
+ * - F0 C2 (mundo cerrado): a wildcard row (`child_value_id NULL`) no longer
+ *   means "the whole child module is allowed". The backend migrates those
+ *   rows away; defensively, here they simply declare nothing, so a parent
+ *   whose only rows are wildcards offers no child value at all.
  * - Only directly-selected parents constrain. No transitive chains.
  */
 
@@ -78,9 +81,9 @@ function isValueAllowed(
     // No restrictions declared for this parent value → no constraint from it.
     if (depsForThisValue.length === 0) continue;
 
-    const isAllowed = depsForThisValue.some(
-      (d) => !d.child_value_id || d.child_value_id === valueId
-    );
+    // Mundo cerrado (F0 C2): solo lo declarado explícitamente permite. Las
+    // filas comodín (`child_value_id NULL`) ya no significan "todo vale".
+    const isAllowed = depsForThisValue.some((d) => d.child_value_id === valueId);
     if (!isAllowed) return false;
   }
 

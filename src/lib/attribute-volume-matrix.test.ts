@@ -117,7 +117,7 @@ describe('attribute-volume-matrix (artboard 02)', () => {
     expect(tiers.map((t) => t.min_quantity)).toEqual([1, 24]);
   });
 
-  it('cobertura = variedades × volúmenes, sin huecos si hay datos', () => {
+  it('sin dependencias la cobertura es el producto cartesiano completo', () => {
     const cov = getCoverage(
       [
         { id: 'a', min_quantity: 1, price: 20000 },
@@ -128,13 +128,65 @@ describe('attribute-volume-matrix (artboard 02)', () => {
         { id: 'v2', label: 'Frutal', price_modifier: 2000 },
       ],
     );
-    expect(cov).toMatchObject({ total: 4, ok: 4, missing: 0 });
+    // Un solo módulo sin dependencias: cada valor es una tupla declarada.
+    expect(cov).toMatchObject({ total: 2, ok: 2, missing: 0, undeclared: [] });
   });
 
   it('cobertura marca hueco si faltan tiers o valores', () => {
     expect(getCoverage([], [{ id: 'v1', label: 'X', price_modifier: 0 }]).missing).toBe(0);
     expect(getCoverage([], [{ id: 'v1', label: 'X', price_modifier: 0 }]).hasTiers).toBe(false);
     expect(getCoverage([{ id: 'a', min_quantity: 1, price: 1 }], []).hasValues).toBe(false);
+  });
+
+  it('cobertura = tuplas declaradas vs producto cartesiano de valores asignados', () => {
+    const values = [
+      { id: 'frutal', label: 'Frutal', price_modifier: 0, module_id: 'm-sabor', module_name: 'Sabor' },
+      { id: 'natural', label: 'Natural', price_modifier: 0, module_id: 'm-sabor', module_name: 'Sabor' },
+      { id: 'chico', label: 'Chico', price_modifier: 0, module_id: 'm-tam', module_name: 'Tamaño' },
+      { id: 'grande', label: 'Grande', price_modifier: 0, module_id: 'm-tam', module_name: 'Tamaño' },
+    ];
+    // Solo se declara "Frutal → Grande" en Tamaño.
+    const deps = [
+      { parent_module_id: 'm-sabor', parent_value_id: 'frutal', child_module_id: 'm-tam', child_value_id: 'grande' },
+    ];
+    const cov = getCoverage([{ id: 'a', min_quantity: 1, price: 1 }], values, deps);
+
+    // Frutal queda limitado a Grande; Natural no tiene filas → no restringe.
+    expect(cov).toMatchObject({ total: 4, ok: 3, missing: 1, hasTiers: true, hasValues: true });
+    expect(cov.undeclared).toEqual(['Sabor: Frutal + Tamaño: Chico']);
+  });
+
+  it('una fila comodín (child_value_id NULL) ya no declara nada (mundo cerrado)', () => {
+    const values = [
+      { id: 'frutal', label: 'Frutal', price_modifier: 0, module_id: 'm-sabor', module_name: 'Sabor' },
+      { id: 'natural', label: 'Natural', price_modifier: 0, module_id: 'm-sabor', module_name: 'Sabor' },
+      { id: 'chico', label: 'Chico', price_modifier: 0, module_id: 'm-tam', module_name: 'Tamaño' },
+      { id: 'grande', label: 'Grande', price_modifier: 0, module_id: 'm-tam', module_name: 'Tamaño' },
+    ];
+    const deps = [
+      { parent_module_id: 'm-sabor', parent_value_id: 'frutal', child_module_id: 'm-tam', child_value_id: null },
+    ];
+    const cov = getCoverage([], values, deps);
+    // "Natural" no tiene filas: no restringe. "Frutal" tiene solo un comodín:
+    // no declara ningún talle, así que ninguna tupla de Frutal es válida.
+    expect(cov).toMatchObject({ total: 4, ok: 2, missing: 2 });
+  });
+
+  it('las allowlists se combinan con AND entre módulos padre', () => {
+    const values = [
+      { id: 'a1', label: 'A1', price_modifier: 0, module_id: 'm-a', module_name: 'A' },
+      { id: 'b1', label: 'B1', price_modifier: 0, module_id: 'm-b', module_name: 'B' },
+      { id: 'b2', label: 'B2', price_modifier: 0, module_id: 'm-b', module_name: 'B' },
+      { id: 'c1', label: 'C1', price_modifier: 0, module_id: 'm-c', module_name: 'C' },
+      { id: 'c2', label: 'C2', price_modifier: 0, module_id: 'm-c', module_name: 'C' },
+    ];
+    const deps = [
+      { parent_module_id: 'm-a', parent_value_id: 'a1', child_module_id: 'm-b', child_value_id: 'b1' },
+      { parent_module_id: 'm-b', parent_value_id: 'b1', child_module_id: 'm-c', child_value_id: 'c1' },
+    ];
+    const cov = getCoverage([], values, deps);
+    // 1 (a) × 2 (b) × 2 (c) = 4; solo a1/b1/c1 cumple ambas allowlists.
+    expect(cov).toMatchObject({ total: 4, ok: 1, missing: 3 });
   });
 
   it('valida nuevo volumen y nueva variedad', () => {
@@ -160,7 +212,7 @@ describe('attribute-volume-matrix (artboard 02)', () => {
         { id: 'v2', label: 'Frutal', price_modifier: 5000 },
       ],
     );
-    expect(cov).toMatchObject({ total: 4, ok: 4, missing: 0 });
+    expect(cov).toMatchObject({ total: 2, ok: 2, missing: 0 });
   });
 
   it('shape anidado del API público (sin value_id) hereda el dueño', () => {
