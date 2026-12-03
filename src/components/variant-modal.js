@@ -2,7 +2,13 @@ import { addToCartWithOptions, updateCartBadge } from '../lib/cart.js';
 import { escapeHtml, sanitizeUrl } from '../lib/escape-html';
 import { formatPrice } from '../lib/format';
 import { isSelectionComplete } from '../lib/variant-logic';
-import { resolveAvailable, resolveFinalPrice } from '../lib/variant-filter';
+import {
+  isClosedWorld,
+  quickAddBlockMessage,
+  resolveConfigurationPrice,
+  resolveFinalPrice,
+  resolveQuickAddState,
+} from '../lib/variant-filter';
 import { resolveVariantUiState } from '../lib/variant-fallback';
 import { getTierPrice, getTierForQuantity, formatTierLabel } from '../lib/price-utils';
 import { qtyDisplayWidth } from '../lib/qty-width';
@@ -27,6 +33,12 @@ class VariantModal extends HTMLElement {
     this._quantity = 1;
     this._modules = [];
     this._dependencies = [];
+    // F1 C10 (S1): combinaciones declaradas del bake (mismo payload que la PDP).
+    // [] = producto legacy: contrato abierto anterior, comportamiento intacto.
+    this._configurations = [];
+    // Flag `has_configurations` del bake (1/0 o boolean): autoridad de mundo
+    // cerrado. Sin flag se decide por presencia de filas (payloads viejos).
+    this._hasConfigurations = null;
     this._bakedVariants = null;
     this._selectedAttributes = {};
     this._finalPrice = 0;
@@ -79,12 +91,14 @@ class VariantModal extends HTMLElement {
     const baked = this._bakedVariants;
     this._modules = baked?.modules || [];
     this._dependencies = baked?.dependencies || [];
+    this._configurations = Array.isArray(baked?.configurations) ? baked.configurations : [];
+    this._hasConfigurations = baked?.hasConfigurations ?? null;
     if (typeof baked?.basePrice === 'number') {
       this._basePrice = baked.basePrice;
     }
 
     this._renderContent();
-    this._recalculatePrice();
+    this._refreshQuickAddUi();
     document.body.style.overflow = 'hidden';
     this._stackId = modalStack.push(() => {
       // Stack close (ESC/back): closeTop() owns the history pop — never pop here
@@ -209,8 +223,15 @@ class VariantModal extends HTMLElement {
   _renderModalBody() {
     const hasModules = this._modules.length > 0;
     const ui = this._currentVariantUi();
+    // Cerrado sin oferta (C10): el producto tiene filas declaradas y ninguna
+    // activa. No se ofrece nada y NO se cae al mundo abierto.
+    const closedNoOffer =
+      isClosedWorld(this._configurations, this._hasConfigurations) &&
+      this._configurations.length === 0;
     let bodyMarkup;
-    if (hasModules) {
+    if (closedNoOffer) {
+      bodyMarkup = '<p class="variant-fallback-notice" role="status">No hay combinaciones disponibles para este producto.</p>';
+    } else if (hasModules) {
       bodyMarkup = '<variant-selector></variant-selector>';
     } else if (ui.showFallbackNotice) {
       // Bake failed at build time for a product that expects variants: show a
@@ -236,6 +257,7 @@ class VariantModal extends HTMLElement {
 
       <div class="modal-body">
         ${bodyMarkup}
+        <p class="availability-note" role="status" hidden></p>
       </div>
 
       <div class="modal-footer">
@@ -332,18 +354,36 @@ class VariantModal extends HTMLElement {
   // Variant availability + price are resolved entirely from the baked
   // dependency graph — no runtime /variants requests on catalog pages.
 
+  // F1 C10 (S1/S2): estado del quick-add. En mundo cerrado (hay combinaciones
+  // declaradas) manda la tupla declarada + su stock; en legacy, el grafo viejo.
+  _quickAddState() {
+    return resolveQuickAddState(
+      this._modules,
+      this._dependencies,
+      this._configurations,
+      this._selectedAttributes,
+      this._quantity,
+      this._hasConfigurations
+    );
+  }
+
+  _refreshQuickAddUi() {
+    this._applyAvailability();
+    this._recalculatePrice();
+    this._updateAvailabilityNote();
+  }
+
   _onVariantChange(detail) {
     if (detail.valueId) {
       this._selectedAttributes[detail.moduleId] = detail.valueId;
     } else {
       delete this._selectedAttributes[detail.moduleId];
     }
-    this._applyAvailability();
-    this._recalculatePrice();
+    this._refreshQuickAddUi();
   }
 
   _applyAvailability() {
-    const resolved = resolveAvailable(this._modules, this._dependencies, this._selectedAttributes);
+    const resolved = this._quickAddState().modules;
 
     // Drop selections that became unavailable under the current parents
     // (mirrors the backend filtering those values out entirely).
@@ -370,12 +410,46 @@ class VariantModal extends HTMLElement {
       tierQty = getTierForQuantity(this._priceTiers, this._quantity)?.min_quantity ?? 0;
     }
 
-    this._finalPrice = resolveFinalPrice(basePrice, this._modules, this._selectedAttributes, tierQty);
+    // Mundo cerrado: el precio sale de la tupla declarada. El bake SSG no trae
+    // precio (solo valor + modifier ya resueltos), así que se aplica la MISMA
+    // fórmula que el backend usó; una tupla no declarada nunca inventa precio.
+    const state = this._quickAddState();
+    let unitPrice;
+    if (state.closedWorld) {
+      const serverPrice = resolveConfigurationPrice(state.configuration, this._quantity);
+      unitPrice = serverPrice ?? (state.configuration
+        ? resolveFinalPrice(basePrice, this._modules, this._selectedAttributes, tierQty)
+        : this._basePrice);
+    } else {
+      unitPrice = resolveFinalPrice(basePrice, this._modules, this._selectedAttributes, tierQty);
+    }
+
+    this._finalPrice = unitPrice;
 
     const priceEl = this._shadow.querySelector('.modal-price');
     if (priceEl) {
       priceEl.textContent = `Gs. ${formatPrice(this._finalPrice)}`;
     }
+  }
+
+  /** Aviso de por qué no se puede confirmar (sin stock / no declarada). */
+  _updateAvailabilityNote() {
+    const note = this._shadow.querySelector('.availability-note');
+    if (!note) return;
+    const message = quickAddBlockMessage(this._quickAddState());
+    note.textContent = message || '';
+    note.hidden = !message;
+  }
+
+  _flashConfirmError(text) {
+    const confirmBtn = this._shadow.querySelector('.confirm-btn');
+    if (!confirmBtn) return;
+    confirmBtn.textContent = text;
+    confirmBtn.classList.add('confirm-btn--error');
+    setTimeout(() => {
+      confirmBtn.textContent = 'Confirmar';
+      confirmBtn.classList.remove('confirm-btn--error');
+    }, 2000);
   }
 
   _adjustQuantity(delta) {
@@ -388,6 +462,7 @@ class VariantModal extends HTMLElement {
       qtyEl.style.width = qtyDisplayWidth(this._quantity);
     }
     this._recalculatePrice();
+    this._updateAvailabilityNote();
     this._updateTierInfo();
   }
 
@@ -406,17 +481,17 @@ class VariantModal extends HTMLElement {
       const selectedMap = new Map(Object.entries(this._selectedAttributes));
       const allSelected = isSelectionComplete(this._modules, selectedMap);
       if (!allSelected) {
-        const confirmBtn = this._shadow.querySelector('.confirm-btn');
-        if (confirmBtn) {
-          confirmBtn.textContent = 'Seleccioná todas las opciones';
-          confirmBtn.classList.add('confirm-btn--error');
-          setTimeout(() => {
-            confirmBtn.textContent = 'Confirmar';
-            confirmBtn.classList.remove('confirm-btn--error');
-          }, 2000);
-        }
+        this._flashConfirmError('Seleccioná todas las opciones');
         return;
       }
+    }
+
+    // F1 C10 (S1): en mundo cerrado solo se compra la tupla declarada, activa
+    // y con stock suficiente para la cantidad pedida.
+    const blockMessage = quickAddBlockMessage(this._quickAddState());
+    if (blockMessage) {
+      this._flashConfirmError(blockMessage);
+      return;
     }
 
     const selectedAttributes = {};
@@ -624,6 +699,18 @@ class VariantModal extends HTMLElement {
         text-align: center;
         padding: var(--_space-lg) 0;
       }
+
+      .availability-note {
+        margin: var(--_space-md) 0 0;
+        padding: var(--_space-sm) var(--_space-md);
+        border: var(--_border-width) solid var(--_error);
+        color: var(--_error);
+        text-align: center;
+        font-size: 13px;
+        font-family: var(--_font-body);
+      }
+
+      .availability-note[hidden] { display: none; }
 
       .variant-fallback-notice {
         color: var(--_on-surface-variant);

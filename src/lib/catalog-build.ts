@@ -28,11 +28,15 @@ import type { BakedConfiguration, BakedModule, VariantDependency } from "./varia
  * product page as the inert `variants-data` JSON payload.
  *
  * `configurations` son las combinaciones declaradas (mundo cerrado, F1 C8/S1):
- * la PDP ofrece SOLO esas tuplas. [] = producto legacy (contrato abierto). */
+ * la PDP ofrece SOLO esas tuplas. [] con `hasConfigurations: true` = cerrado
+ * SIN oferta (C10: ninguna tupla activa), que NO es legacy.
+ * `hasConfigurations` es el flag `has_configurations` del catálogo y decide el
+ * mundo; sin flag (payload viejo) se decide por presencia de filas. */
 export interface BakedVariantData {
   modules: BakedModule[];
   dependencies: VariantDependency[];
   configurations: BakedConfiguration[];
+  hasConfigurations: boolean;
   basePrice: number;
 }
 
@@ -40,6 +44,7 @@ export const EMPTY_VARIANTS_DATA: BakedVariantData = {
   modules: [],
   dependencies: [],
   configurations: [],
+  hasConfigurations: false,
   basePrice: 0,
 };
 
@@ -67,6 +72,7 @@ export function getCatalogBuildData(apiUrl: string): Promise<CatalogBuildData> {
             modules: p.attributeModules,
             dependencies: p.dependencies,
             configurations: p.configurations,
+            hasConfigurations: p.hasConfigurations,
             basePrice: p.basePrice,
           },
         ])

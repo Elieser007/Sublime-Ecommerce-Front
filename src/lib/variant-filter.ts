@@ -24,7 +24,7 @@
 // ─── TYPES (backend response shape) ────────────────────────
 
 import { selectedModifier, type VolumeModifier } from './attribute-volume-matrix';
-import { isStockSufficient } from './variant-logic';
+import { isSelectionComplete, isStockSufficient } from './variant-logic';
 
 export interface BakedModuleValue {
   value_id: string;
@@ -104,7 +104,27 @@ export interface BakedConfiguration {
 }
 
 /** Razón por la que una selección no se puede comprar (null = se puede). */
-export type PurchaseBlockReason = "incomplete" | "undeclared" | "stock_out";
+export type PurchaseBlockReason = "incomplete" | "undeclared" | "stock_out" | "no_offer";
+
+/**
+ * Flag `has_configurations` del backend (GET /api/public/catalog): el producto
+ * tiene al menos una fila en `product_configuration`. D1 lo serializa como 1/0.
+ *
+ * Regla del contrato (C10):
+ * - 0 → legacy (mundo abierto, sin filas declaradas nunca).
+ * - 1 con `configurations: []` → CERRADO SIN OFERTA (ninguna tupla activa): no
+ *   se cae al legacy, no se vende nada.
+ * - 1 con items → cerrado, solo las tuplas activas horneadas.
+ * Ausente/corrupto → se decide por presencia de filas (payloads viejos).
+ */
+export type HasConfigurationsFlag = boolean | number | null | undefined;
+
+/** Normaliza el flag del backend; `null` = desconocido (payload viejo). */
+export function normalizeHasConfigurations(value: unknown): boolean | null {
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0) return false;
+  return null;
+}
 
 /** Estado resuelto de una selección en mundo cerrado. */
 export interface ClosedWorldState {
@@ -154,13 +174,19 @@ function isValueAllowed(
 }
 
 /**
- * ¿El producto es de mundo cerrado? Lo es en cuanto el admin declaró al menos
- * una combinación (fila `product_configuration`). Sin filas, el producto es
- * pre-migración y conserva el contrato abierto anterior (igual que el backend).
+ * ¿El producto es de mundo cerrado?
+ *
+ * El flag `has_configurations` del backend es la autoridad: un producto con
+ * filas declaradas pero NINGUNA activa llega con `configurations: []` y sigue
+ * siendo cerrado (sin oferta) — no se cae al contrato abierto anterior. Sin
+ * flag (payloads viejos) se conserva la heurística: al menos una fila = cerrado.
  */
 export function isClosedWorld(
-  configurations: BakedConfiguration[] | null | undefined
+  configurations: BakedConfiguration[] | null | undefined,
+  hasConfigurations?: HasConfigurationsFlag
 ): boolean {
+  const flag = normalizeHasConfigurations(hasConfigurations);
+  if (flag !== null) return flag;
   return Array.isArray(configurations) && configurations.length > 0;
 }
 
@@ -265,6 +291,21 @@ export function resolveClosedWorldState(
   quantity: number = 1
 ): ClosedWorldState {
   const sel = toSelectionMap(selected);
+
+  // Cerrado SIN oferta: el producto declaró combinaciones y ninguna está
+  // activa (el bake congela solo activas). No se ofrece nada y no se cae al
+  // mundo abierto: es un producto cerrado sin nada vendible.
+  if (configurations.length === 0) {
+    return {
+      modules: [],
+      configuration: null,
+      selectionComplete: false,
+      stock: null,
+      purchasable: false,
+      reason: "no_offer",
+    };
+  }
+
   const resolvedModules = resolveClosedWorldModules(modules, configurations, sel);
   const configuration = findDeclaredConfiguration(configurations, sel);
 
@@ -293,6 +334,156 @@ export function resolveClosedWorldState(
     purchasable,
     reason: purchasable ? null : "stock_out",
   };
+}
+
+// ─── QUICK-ADD (F1 C10, S1) ────────────────────────────────
+// El quick-add del catálogo/home (modal de variantes) entendía solo el grafo
+// viejo de dependencias: ofrecía combinaciones no declaradas y no miraba el
+// stock de la tupla. Ahora lee `configurations` del MISMO payload que la PDP.
+
+/** Payload de variantes horneado que consume el quick-add. */
+export interface BakedVariantsPayload {
+  modules?: BakedModule[];
+  dependencies?: VariantDependency[];
+  /** Bake: array; también se acepta su JSON (viene de un atributo HTML). */
+  configurations?: BakedConfiguration[] | string | null;
+  /** Flag del backend (1/0 o boolean): autoridad de mundo cerrado. */
+  hasConfigurations?: HasConfigurationsFlag;
+  basePrice?: number;
+}
+
+/**
+ * Normaliza las combinaciones DECLARADAS de un payload (bake SSG o /variants).
+ *
+ * Acepta el array ya parseado o su JSON string y descarta basura: una fila sin
+ * `value_ids` no declara nada (`[]` = producto legacy, contrato abierto).
+ */
+export function normalizeConfigurations(value: unknown): BakedConfiguration[] {
+  let rows: unknown = value;
+  if (typeof rows === "string") {
+    try {
+      rows = JSON.parse(rows);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((row): row is BakedConfiguration => {
+    if (!row || typeof row !== "object") return false;
+    const ids = (row as BakedConfiguration).value_ids;
+    return Array.isArray(ids) && ids.length > 0;
+  });
+}
+
+/**
+ * Payload que recibe <variant-modal> desde <product-card>.
+ *
+ * Garantiza que las combinaciones declaradas viajen al quick-add: si el bake
+ * no las trae, se propagan las del producto (`product.configurations`), que es
+ * el mismo agregado que lee la PDP. Sin ninguna de las dos, `[]` = legacy.
+ */
+export function quickAddVariantsPayload(
+  payload: unknown,
+  productConfigurations: unknown = undefined,
+  productHasConfigurations: unknown = undefined
+): BakedVariantsPayload {
+  const base: BakedVariantsPayload =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? { ...(payload as BakedVariantsPayload) }
+      : {};
+  const declared = normalizeConfigurations(base.configurations);
+  base.configurations =
+    declared.length > 0 ? declared : normalizeConfigurations(productConfigurations);
+
+  // El flag viaja tal cual (autoridad de mundo cerrado). Si el payload no lo
+  // trae, se toma del producto; si tampoco, se deja ausente (heurística).
+  const flag =
+    normalizeHasConfigurations(base.hasConfigurations) ??
+    normalizeHasConfigurations((base as Record<string, unknown>).has_configurations) ??
+    normalizeHasConfigurations(productHasConfigurations);
+  if (flag === null) delete base.hasConfigurations;
+  else base.hasConfigurations = flag;
+
+  return base;
+}
+
+/** Estado del quick-add para una selección (cerrado o legacy). */
+export interface QuickAddState {
+  /** true = el producto declaró combinaciones; false = legacy (mundo abierto). */
+  closedWorld: boolean;
+  /** Módulos con la allowlist aplicada (cerrado) o el grafo viejo (legacy). */
+  modules: BakedModule[];
+  configuration: BakedConfiguration | null;
+  selectionComplete: boolean;
+  stock: number | null;
+  purchasable: boolean;
+  reason: PurchaseBlockReason | null;
+}
+
+/**
+ * Resuelve el quick-add con las MISMAS reglas que la PDP.
+ *
+ * - Mundo cerrado (`configurations.length > 0`): delega en
+ *   `resolveClosedWorldState`. La compra se bloquea si la tupla no existe, si
+ *   está inactiva (el bake solo trae activas) o si el stock no alcanza.
+ * - Legacy (`[]`): selección completa sobre el grafo viejo, nunca bloquea por
+ *   stock (comportamiento anterior intacto).
+ */
+export function resolveQuickAddState(
+  modules: BakedModule[],
+  dependencies: VariantDependency[],
+  configurations: BakedConfiguration[] | null | undefined,
+  selected: SelectedValues = {},
+  quantity: number = 1,
+  hasConfigurations?: HasConfigurationsFlag
+): QuickAddState {
+  const declared = normalizeConfigurations(configurations);
+
+  if (isClosedWorld(declared, hasConfigurations)) {
+    const state = resolveClosedWorldState(modules, declared, selected, quantity);
+    return {
+      closedWorld: true,
+      modules: state.modules,
+      configuration: state.configuration,
+      selectionComplete: state.selectionComplete,
+      stock: state.stock,
+      purchasable: state.purchasable,
+      reason: state.reason,
+    };
+  }
+
+  const sel = toSelectionMap(selected);
+  const resolved = resolveAvailable(modules, dependencies, sel);
+  // `isSelectionComplete` tipa el shape completo de /variants; el bake trae el
+  // subconjunto que importa (module_id + values).
+  const complete = isSelectionComplete(
+    resolved as unknown as Parameters<typeof isSelectionComplete>[0],
+    sel
+  );
+  return {
+    closedWorld: false,
+    modules: resolved,
+    configuration: null,
+    selectionComplete: complete,
+    stock: null,
+    purchasable: complete,
+    reason: complete ? null : "incomplete",
+  };
+}
+
+/**
+ * Mensaje con el que el quick-add bloquea la compra, o `null` si no hay nada
+ * que avisar (selección parcial: el modal ya pide elegir todas las opciones).
+ */
+export function quickAddBlockMessage(state: QuickAddState): string | null {
+  if (!state.closedWorld || state.purchasable) return null;
+  if (state.reason === "stock_out") {
+    if (state.stock === 0) return "Sin stock para esta combinación.";
+    return `Stock insuficiente: quedan ${state.stock} u.`;
+  }
+  if (state.reason === "undeclared") return "Esta combinación no está disponible.";
+  if (state.reason === "no_offer") return "No hay combinaciones disponibles para este producto.";
+  return null;
 }
 
 /**

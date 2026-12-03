@@ -264,7 +264,10 @@ const detailSource = readFileSync(
 describe("[slug].astro — mundo cerrado", () => {
   it("reads the declared configurations from the baked payload", () => {
     expect(detailSource).toContain("bakedVariants?.configurations");
-    expect(detailSource).toContain("isClosedWorld(currentConfigurations)");
+    // C10: el mundo se decide con el flag has_configurations del bake, no solo
+    // por presencia de filas (cerrado sin oferta no es legacy).
+    expect(detailSource).toContain("isClosedWorld(currentConfigurations, bakedVariants?.hasConfigurations)");
+    expect(detailSource).toContain("isClosedWorld(declaredConfigurations, variantsData.hasConfigurations)");
   });
 
   it("resolves availability from the declared tuples when the world is closed", () => {

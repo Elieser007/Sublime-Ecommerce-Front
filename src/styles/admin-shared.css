@@ -1106,12 +1106,16 @@ button.mx-dep.is-on {
   border-style: dashed;
 }
 
-/* Editor viejo de exclusiones: legado plegado (C10 lo retira). */
+/* Editor viejo de exclusiones: SOLO productos legacy (C10). */
 .mx-legacy {
   margin-top: 16px;
   border: 1px dashed rgba(62, 72, 80, 0.5);
   border-radius: 0px;
   padding: 8px 10px;
+}
+/* Con ≥1 combinación declarada el editor se OCULTA por completo (no colapsado). */
+.mx-legacy[hidden] {
+  display: none;
 }
 .mx-legacy > summary {
   cursor: pointer;

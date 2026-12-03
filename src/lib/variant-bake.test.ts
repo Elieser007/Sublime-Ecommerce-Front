@@ -113,5 +113,48 @@ describe("getCatalogBuildData — configurations reach the page payload", () => 
 describe("EMPTY_VARIANTS_DATA", () => {
   it("declares no combinations (legacy fallback)", () => {
     expect(EMPTY_VARIANTS_DATA.configurations).toEqual([]);
+    expect(EMPTY_VARIANTS_DATA.hasConfigurations).toBe(false);
+  });
+});
+
+// ─── C10: has_configurations decide el mundo ───────────────────────
+describe("bake — flag has_configurations (C10)", () => {
+  it("cerrado sin oferta viaja como hasConfigurations: true + configurations: []", () => {
+    const graph = resolveProductGraph(
+      baseProduct({ configurations: [], has_configurations: 1 })
+    );
+    expect(graph.hasConfigurations).toBe(true);
+    expect(graph.configurations).toEqual([]);
+  });
+
+  it("legacy viaja como hasConfigurations: false", () => {
+    const graph = resolveProductGraph(baseProduct({ has_configurations: 0 }));
+    expect(graph.hasConfigurations).toBe(false);
+  });
+
+  it("variantsByProduct propaga el flag por producto", async () => {
+    resetCatalogCache();
+    const fetchMock = async (url: string) => ({
+      ok: true,
+      json: async () => ({
+        data: url.includes("offset=0")
+          ? [
+              { ...baseProduct({ configurations: [], has_configurations: 1 }), id: "p1", name: "A", slug: "a" },
+              { ...baseProduct({ has_configurations: 0 }), id: "p2", name: "B", slug: "b" },
+            ]
+          : [],
+      }),
+    });
+    const original = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const data = await getCatalogBuildData("http://localhost:8787");
+      expect(data.variantsByProduct.get("p1")!.hasConfigurations).toBe(true);
+      expect(data.variantsByProduct.get("p1")!.configurations).toEqual([]);
+      expect(data.variantsByProduct.get("p2")!.hasConfigurations).toBe(false);
+    } finally {
+      globalThis.fetch = original;
+      resetCatalogCache();
+    }
   });
 });

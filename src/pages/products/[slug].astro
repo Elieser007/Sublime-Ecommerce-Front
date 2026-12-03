@@ -96,10 +96,12 @@ const tiers = product.price_tiers || [];
 const basePriceFormatted = formatPrice(product.base_price);
 
 // F1 C8 (S1): mundo cerrado. El bake trae las combinaciones DECLARADAS y
-// activas (el backend las congela). Si hay al menos una, la tienda ofrece solo
-// esas tuplas: no se reconstruye ninguna allowlist desde los valores asignados.
+// activas (el backend las congela) y el flag `has_configurations` (C10) que
+// distingue cerrado-sin-oferta de legacy. Si el producto es cerrado, la tienda
+// ofrece solo esas tuplas: no se reconstruye ninguna allowlist desde los
+// valores asignados.
 const declaredConfigurations = (product as any).configurations || [];
-const closedWorld = isClosedWorld(declaredConfigurations);
+const closedWorld = isClosedWorld(declaredConfigurations, variantsData.hasConfigurations);
 const declaredValueIds = new Set<string>();
 for (const configuration of declaredConfigurations) {
   for (const id of configuration.value_ids || []) declaredValueIds.add(id);
@@ -247,7 +249,9 @@ const varietyPriceMatrix = tiers.length > 0
         <div class="related-products__grid">
           {related.map((relatedProduct: any) => {
             const baked = relatedVariants[relatedProduct.id];
-            const variantsAttr = baked && baked.modules.length > 0 ? JSON.stringify(baked) : null;
+            const variantsAttr = baked && (baked.modules.length > 0 || baked.hasConfigurations)
+              ? JSON.stringify(baked)
+              : null;
             return (
               <product-card
                 product={JSON.stringify({
@@ -441,6 +445,8 @@ const varietyPriceMatrix = tiers.length > 0
           : `Stock insuficiente: quedan ${state.stock} u.`;
       } else if (state?.reason === 'undeclared') {
         text = 'Esta combinación no está disponible.';
+      } else if (state?.reason === 'no_offer') {
+        text = 'No hay combinaciones disponibles para este producto.';
       } else if (state?.selectionComplete && state.stock !== null) {
         text = `Stock disponible: ${state.stock} u.`;
       }
@@ -604,7 +610,7 @@ const varietyPriceMatrix = tiers.length > 0
     currentVariantModules = bakedVariants?.modules || [];
     currentDependencies = bakedVariants?.dependencies || [];
     currentConfigurations = bakedVariants?.configurations || [];
-    currentClosedWorld = isClosedWorld(currentConfigurations);
+    currentClosedWorld = isClosedWorld(currentConfigurations, bakedVariants?.hasConfigurations);
     currentTiers = currentProduct?.price_tiers || [];
     selectedTier = null;
     selectedQty = 1;

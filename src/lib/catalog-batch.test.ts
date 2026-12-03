@@ -280,6 +280,36 @@ describe("resolveProductGraph", () => {
     expect(graph.modules).toEqual([]);
   });
 
+  it("propaga has_configurations (1/0) como hasConfigurations (C10)", () => {
+    expect(
+      resolveProductGraph({ base_price: 100000, has_attribute_modules: 1, available_modules: [], dependencies: [], has_configurations: 1 })
+        .hasConfigurations
+    ).toBe(true);
+    expect(
+      resolveProductGraph({ base_price: 100000, has_attribute_modules: 1, available_modules: [], dependencies: [], has_configurations: 0 })
+        .hasConfigurations
+    ).toBe(false);
+    // Ausente = payload viejo: no se inventa el flag.
+    expect(
+      resolveProductGraph({ base_price: 100000, has_attribute_modules: 0, available_modules: [], dependencies: [] })
+        .hasConfigurations
+    ).toBe(false);
+  });
+
+  it("has_configurations=1 con configurations vacías NO es legacy y no flipea bakeFailed", () => {
+    const graph = resolveProductGraph({
+      base_price: 100000,
+      has_attribute_modules: 1,
+      available_modules: [{ module_id: "m1", values: [{ value_id: "v1", label: "V", raw_value: "v" }] }],
+      dependencies: [],
+      configurations: [],
+      has_configurations: 1,
+    });
+    expect(graph.hasConfigurations).toBe(true);
+    expect(graph.configurations).toEqual([]);
+    expect(graph.bakeFailed).toBe(false);
+  });
+
   it("is NOT bakeFailed for SKUs-but-no-modules (flag 0, empty modules)", () => {
     const graph = resolveProductGraph({
       base_price: 100000,

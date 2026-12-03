@@ -68,9 +68,16 @@ export interface ProductWithDetails {
   /**
    * Combinaciones DECLARADAS y activas (F1 C8, S1). El backend las congela en
    * el payload del catálogo; el front las LEE en vez de reconstruir
-   * allowlists desde los valores asignados. [] = producto legacy.
+   * allowlists desde los valores asignados. [] = producto legacy, salvo que
+   * `hasConfigurations` lo contradiga (cerrado sin oferta, C10).
    */
   configurations: BakedConfiguration[];
+  /**
+   * `has_configurations` del catálogo (F1 C10): el producto tiene filas en
+   * `product_configuration`. 1 con `configurations: []` = cerrado SIN oferta
+   * (ninguna tupla activa) — no se cae al legacy. 0 = legacy.
+   */
+  hasConfigurations: boolean;
   basePrice: number;
   hasAttributeModules: boolean;
   bakeFailed: boolean;
@@ -80,6 +87,7 @@ export interface ResolvedGraph {
   modules: BakedModule[];
   dependencies: VariantDependency[];
   configurations: BakedConfiguration[];
+  hasConfigurations: boolean;
   basePrice: number;
   bakeFailed: boolean;
 }
@@ -137,6 +145,11 @@ export function resolveProductGraph(product: unknown): ResolvedGraph {
   // product with no declared rows — and must NOT flip bakeFailed: the variant
   // graph itself can be perfectly healthy.
   const parsedConfigurations = parseArray<BakedConfiguration>(raw.configurations) ?? [];
+  // F1 C10: `has_configurations` (1/0) es la autoridad de mundo cerrado. Un
+  // producto con filas declaradas pero ninguna activa llega con
+  // configurations=[] y sigue cerrado: el front NO debe caer al legacy.
+  const hasConfigurations =
+    raw.has_configurations === true || raw.has_configurations === 1;
   const basePrice = typeof raw.base_price === "number" ? raw.base_price : NaN;
 
   const corrupt =
@@ -157,6 +170,9 @@ export function resolveProductGraph(product: unknown): ResolvedGraph {
     // A corrupt graph is not a sellable closed world: no declared tuples ship,
     // but bakeFailed blocks the purchase anyway (never a silent open world).
     configurations: corrupt ? [] : parsedConfigurations,
+    // El flag es independiente del grafo: si el grafo está corrupto,
+    // bakeFailed ya bloquea la compra y el mundo sigue siendo cerrado.
+    hasConfigurations,
     basePrice: Number.isFinite(basePrice) ? basePrice : 0,
     bakeFailed,
   };
@@ -189,6 +205,7 @@ function toProductWithDetails(product: unknown): ProductWithDetails {
     attributeModules: graph.modules,
     dependencies: graph.dependencies,
     configurations: graph.configurations,
+    hasConfigurations: graph.hasConfigurations,
     basePrice: graph.basePrice,
     hasAttributeModules:
       raw.has_attribute_modules === true || raw.has_attribute_modules === 1,

@@ -120,7 +120,9 @@ describe("variant-modal.js — baked variant data (SSG)", () => {
   });
 
   it("resolves availability + price client-side", () => {
-    expect(modalSource).toContain("resolveAvailable");
+    // C10: el modal delega en el núcleo de mundo cerrado (que en legacy sigue
+    // aplicando el grafo viejo), en vez de llamar resolveAvailable directo.
+    expect(modalSource).toContain("resolveQuickAddState");
     expect(modalSource).toContain("resolveFinalPrice");
     expect(modalSource).toContain("_applyAvailability");
   });

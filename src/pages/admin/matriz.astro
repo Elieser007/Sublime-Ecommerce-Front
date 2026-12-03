@@ -90,7 +90,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             </div>
           </section>
           <details class="mx-legacy" id="mx-legacy-deps">
-            <summary>Legado (se retira en C10) · Dependencias (limitantes)</summary>
+            <summary>Legado · Dependencias (limitantes)</summary>
             <section aria-label="Dependencias" style="margin-top:8px">
               <h2 class="label-sm">Dependencias (limitantes)</h2>
             <p class="sub" style="font-size:12px">Marcá qué valores vale cada variedad. Lo destildado no se podrá elegir junto en la tienda y se guarda al instante. Ej.: si Material PINO solo vale en Talle M y L, destildá el resto.</p>
@@ -280,6 +280,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       configsAvailable = cRes.ok;
       const cfgJson: any = cRes.ok ? await cRes.json().catch(() => ({})) : {};
       configs = Array.isArray(cfgJson?.data) ? cfgJson.data : [];
+      syncLegacyEditor();
       await loadOverrides();
       renderModules();
       renderVols();
@@ -539,11 +540,28 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     }
     return lines.length === 0 ? '' : `<div class="mx-depnote">${lines.map((o) => `<div>🔗 ${o} <span class="sub">(se cambia en su card)</span></div>`).join('')}</div>`;
   }
-  /** Editor viejo de exclusiones por variedad, plegado como legado (C10 lo retira). */
+  /** Editor viejo de exclusiones por variedad. Solo para productos LEGACY:
+   *  con ≥1 fila de configuración declarada se retira por completo (C10). */
   function legacyBlock(moduleId: string, valueId: string, label: string): string {
+    if (configs.length > 0) return '';
     const html = depEditorFor(moduleId, valueId, label) + incomingNoteFor(moduleId, valueId);
     if (!html) return '';
-    return `<details class="mx-legacy mx-legacy-inline"><summary>Legado (se retira en C10) · exclusiones de esta variedad</summary>${html}</details>`;
+    return `<details class="mx-legacy mx-legacy-inline"><summary>Legado · exclusiones de esta variedad</summary>${html}</details>`;
+  }
+  /**
+   * C10: el editor viejo de dependencias solo existe para productos legacy. En
+   * cuanto el producto tiene ≥1 fila de configuración, las dependencias viejas
+   * dejan de mandar (la autoridad es la tabla de combinaciones) y el editor se
+   * OCULTA entero en vez de mostrarse colapsado. Devuelve true si cambió.
+   */
+  let legacyEditorVisible = true;
+  function syncLegacyEditor(): boolean {
+    const shouldHide = configs.length > 0;
+    const box = $('mx-legacy-deps');
+    if (box) box.hidden = shouldHide;
+    const changed = legacyEditorVisible === shouldHide;
+    legacyEditorVisible = !shouldHide;
+    return changed;
   }
   async function renderVols() {
     const box = $('mx-vols');
@@ -638,15 +656,18 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     paintCoverage();
   }
 
-  async function loadConfigs(): Promise<void> {
-    if (!productId) { configs = []; configsAvailable = false; return; }
+  /** Recarga las combinaciones declaradas. Devuelve true si cambió la
+   *  visibilidad del editor legado (las cards hay que re-renderizarlas). */
+  async function loadConfigs(): Promise<boolean> {
+    if (!productId) { configs = []; configsAvailable = false; return syncLegacyEditor(); }
     try {
       const res = await fetch(`${API_URL}/api/admin/products/${productId}/configurations`, { credentials: 'include' });
-      if (!res.ok) { configs = []; configsAvailable = false; return; }
+      if (!res.ok) { configs = []; configsAvailable = false; return syncLegacyEditor(); }
       const d = await res.json().catch(() => ({} as any));
       configs = Array.isArray((d as any)?.data) ? (d as any).data : [];
       configsAvailable = true;
     } catch { configs = []; configsAvailable = false; }
+    return syncLegacyEditor();
   }
 
   const CFG_STATUS_LABEL: Record<string, string> = { active: 'activa', sold_out: 'sin stock', inactive: 'inactiva' };
@@ -727,7 +748,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         });
         if (!res.ok) err('No se pudo borrar la combinación declarada.');
       }
-      await loadConfigs();
+      if (await loadConfigs()) renderCards();
       renderConfigs();
       paintCoverage();
     }));
@@ -745,7 +766,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         body: JSON.stringify({ stock: parsed.stock }),
       });
       if (!res.ok) err('No se pudo guardar el stock (entero ≥ 0 o vacío).');
-      await loadConfigs();
+      if (await loadConfigs()) renderCards();
       renderConfigs();
       paintCoverage();
     }));
@@ -763,7 +784,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
         body: JSON.stringify({ is_active: on }),
       });
       if (!res.ok) err('No se pudo cambiar el estado de la combinación.');
-      await loadConfigs();
+      if (await loadConfigs()) renderCards();
       renderConfigs();
       paintCoverage();
     }));
@@ -884,7 +905,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     });
     $('mx-discard')?.addEventListener('click', () => { loadAll(); });
     $('mx-configs-reload')?.addEventListener('click', async () => {
-      await loadConfigs();
+      if (await loadConfigs()) renderCards();
       renderConfigs();
       paintCoverage();
     });
