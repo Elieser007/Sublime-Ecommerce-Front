@@ -620,7 +620,8 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
           const cur = ov ? (ov as any).price_modifier : '';
           return `<div class="mx-row">
             <span class="mono" title="Precio unitario desde esta cantidad: reemplaza el precio base del producto; el global de la variedad se suma.">${t.min_quantity}u · precio unitario ${fmt(stagedBase(t))}</span>
-            <input type="number" class="form-input form-input--sm${draft.has(`ov:${String(v.id)}:${t.min_quantity}`) ? ' mx-dirty' : ''}" style="width:96px;text-align:right" value="${cur}" placeholder="${Number(v.price_modifier) || 0}" data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} ${t.min_quantity}u override" />
+            <span class="sub" style="font-size:12px" title="Extra que suma esta variedad en este volumen. Vacío = usa el global.">+ extra</span>
+            <input type="number" class="form-input form-input--sm${draft.has(`ov:${String(v.id)}:${t.min_quantity}`) ? ' mx-dirty' : ''}" style="width:96px;text-align:right" value="${cur}" placeholder="global" title="Extra de ${esc(v.label)} en ${t.min_quantity}u. Vacío = usa el global." data-cell="${escId(String(v.id))}:${t.min_quantity}" aria-label="${esc(v.label)} extra en ${t.min_quantity}u, vacío usa el global" />
           </div>`;
         }).join('')}
         <div class="mx-preview">Vista tienda → <b>${esc(v.label)}</b>: ${at.map((t) => {
