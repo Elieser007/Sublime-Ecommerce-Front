@@ -350,6 +350,25 @@ test("valor global sin asignar se ofrece con + y se asigna al elegir", async ({ 
   }
 });
 
+test("valor duplicado con otra capitalización avisa y reutiliza", async ({ page }) => {
+  await page.goto(`/admin/matriz?product=${productId}`);
+  await openNewAttrModal(page);
+  await page.locator("#mx-attr-mod").selectOption(MOD_COLOR);
+  // colorNameA ya existe asignado: otra capitalización + espacios avisa.
+  await page.locator("#mx-attr-new").fill(`  ${colorNameA.toLowerCase()}  `);
+  await page.click("#mx-attr-new-add");
+  await expect(page.locator("#mx-attr-ok")).toContainText("ya existe", { timeout: 15_000 });
+  // Se preselecciona el existente, no se crea nada nuevo.
+  expect(await page.locator("#mx-attr-val").inputValue()).toBe(colorIdA);
+  await expect.poll(async () => {
+    const { json } = await api(page.request, "GET", `/api/admin/attributes/values?module_id=${MOD_COLOR}`);
+    return ((json?.data ?? []) as any[]).filter((v: any) =>
+      String(v.label).trim().toUpperCase() === colorNameA.trim().toUpperCase()
+    ).length;
+  }, { timeout: 15_000 }).toBe(1);
+  await page.click("#mx-attr-done");
+});
+
 test("nuevo módulo desde el modal", async ({ page }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
   await openNewAttrModal(page);
