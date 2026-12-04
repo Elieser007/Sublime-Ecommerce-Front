@@ -1218,6 +1218,8 @@ button.mx-dep.is-on {
   overflow: auto;
 }
 #mx-attr-modal::backdrop { background: rgba(0, 0, 0, 0.6); }
+#mx-attr-ok { color: #8fce91; font-size: 12px; margin: 0; }
+#mx-attr-ok:empty { display: none; }
 #mx-attr-modal h3 { margin: 0 0 12px; }
 #mx-attr-modal .mx-new-field { display: grid; gap: 4px; margin-bottom: 10px; }
 .mx-new-value-row { display: flex; gap: 8px; align-items: center; }
