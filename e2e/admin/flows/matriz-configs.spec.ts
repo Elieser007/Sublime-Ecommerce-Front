@@ -369,6 +369,46 @@ test("valor duplicado con otra capitalización avisa y reutiliza", async ({ page
   await page.click("#mx-attr-done");
 });
 
+test("extra global se edita en el lateral y la card lo refleja", async ({ page }) => {
+  // Autosuficiente: crea su propia combinación por API (o reutiliza la del
+  // test del modal en corridas completas) y solo borra la que creó.
+  let myCfg = "";
+  let mine = false;
+  const post = await api(page.request, "POST", `/api/admin/products/${productId}/configurations`, {
+    value_ids: [colorIdA, sizeIdA],
+  });
+  if (post.status === 201) {
+    myCfg = post.json?.data?.id ?? post.json?.id ?? "";
+    mine = true;
+  } else {
+    myCfg = await configIdOf(page.request, colorNameA, sizeNameA);
+  }
+  expect(myCfg, "config disponible").toBeTruthy();
+  try {
+    await page.goto(`/admin/matriz?product=${productId}`);
+    const card = comboCard(page, colorNameA, sizeNameA);
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    // Los extras viven en su tab del lateral.
+    await page.locator("#mx-tab-ext").click();
+    await expect(page.locator("#mx-pane-ext")).toBeVisible();
+    await expect(page.locator("#mx-pane-vol")).toBeHidden();
+    const input = page.locator("#mx-extras .mx-volrow", { hasText: colorNameA }).locator("input");
+    await expect(input).toBeVisible();
+    await input.fill("500");
+    await input.press("Tab");
+    // La card muestra el extra sumado al calculado.
+    await expect(card).toContainText("extras ₲500", { timeout: 15_000 });
+    // Volver a 0 lo saca del cálculo y persiste tras reload.
+    await input.fill("0");
+    await input.press("Tab");
+    await expect(card).not.toContainText("extras ₲");
+    await page.reload();
+    await expect(page.locator("#mx-extras .mx-volrow", { hasText: colorNameA }).locator("input")).toHaveValue("0");
+  } finally {
+    if (mine && myCfg) await del(page.request, `/api/admin/products/${productId}/configurations/${myCfg}`);
+  }
+});
+
 test("nuevo módulo desde el modal", async ({ page }) => {
   await page.goto(`/admin/matriz?product=${productId}`);
   await openNewAttrModal(page);
@@ -492,7 +532,10 @@ test("destildar borra la card y vuelve el editor viejo", async ({ page }) => {
   expect(await cards.count()).toBeGreaterThan(0);
   const n = await cards.count();
   for (let i = 0; i < n; i++) {
-    await page.locator("#mx-cards article.mx-cfg-card").first().locator('input[data-cfg-exists]').uncheck();
+    // click (no uncheck): el borrado re-renderiza la grilla y el elemento
+    // muere; afirmar el conteo en vez del estado del input evita la carrera.
+    await page.locator("#mx-cards article.mx-cfg-card").first().locator('input[data-cfg-exists]').click();
+    await expect(page.locator("#mx-cards article.mx-cfg-card")).toHaveCount(n - 1 - i, { timeout: 15_000 });
   }
   await expect(page.locator("#mx-cards article.mx-cfg-card")).toHaveCount(0, { timeout: 15_000 });
   const { json } = await api(page.request, "GET", `/api/admin/products/${productId}/configurations`);

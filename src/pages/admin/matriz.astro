@@ -44,7 +44,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
     <p class="form-error" id="mx-error" role="alert"></p>
 
     <div class="mx-layout">
-      <aside class="mx-side" aria-label="Volúmenes">
+      <aside class="mx-side" aria-label="Volúmenes y extras">
           <details class="mx-legacy" id="mx-legacy-deps">
             <summary>Legado · Dependencias (limitantes)</summary>
             <section aria-label="Dependencias" style="margin-top:8px">
@@ -57,6 +57,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             </section>
           </details>
           <div id="mx-legacy-values" hidden></div>
+          <div class="mx-tabs" role="tablist" aria-label="Lateral">
+            <button type="button" class="mx-tab" role="tab" id="mx-tab-vol" aria-selected="true" aria-controls="mx-pane-vol" tabindex="0">Volumen</button>
+            <button type="button" class="mx-tab" role="tab" id="mx-tab-ext" aria-selected="false" aria-controls="mx-pane-ext" tabindex="-1">Extras</button>
+          </div>
+          <div class="mx-pane" id="mx-pane-vol" role="tabpanel" aria-labelledby="mx-tab-vol">
           <section aria-label="Volúmenes">
             <h2 class="label-sm">Volumen · precio base por cantidad</h2>
             <p class="sub" style="font-size:12px">Escalones de cantidad: desde esa cantidad rige el <b>precio base unitario</b> — reemplaza el precio base del producto (ej. 6u → ₲225.000 c/u). Los extras de cada valor se suman encima. El precio final de cada combinación se ajusta en su card.</p>
@@ -68,6 +73,14 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
             </div>
             <p class="sub" style="font-size:12px">Editá el precio base de cada escalón acá (se guarda solo). Acá también se agregan o quitan cantidades.</p>
           </section>
+          </div>
+          <div class="mx-pane" id="mx-pane-ext" role="tabpanel" aria-labelledby="mx-tab-ext" hidden>
+          <section aria-label="Extras globales">
+            <h2 class="label-sm">+ Extras globales por valor</h2>
+            <p class="sub" style="font-size:12px">Se suman en <b>TODOS</b> los volúmenes (ej. bordado +₲500). Se editan acá y se guardan solos.</p>
+            <div id="mx-extras"><p class="attr-empty-state">—</p></div>
+          </section>
+          </div>
       </aside>
       <div class="mx-main">
         <div class="mx-cover">
@@ -99,6 +112,11 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
   .mx-layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; margin-top: 16px; align-items: start; }
   .mx-side { background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); padding: 16px; position: sticky; top: 16px; display: flex; flex-direction: column; gap: 16px; }
   .mx-side h2 { margin: 0 0 8px; color: var(--on-surface-variant); }
+  .mx-tabs { display: flex; border-bottom: 1px solid rgba(62,72,80,.3); }
+  .mx-tab { flex: 1; background: none; border: none; color: var(--on-surface-variant); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 12px; cursor: pointer; }
+  .mx-tab[aria-selected="true"] { color: var(--primary); background: var(--primary-10); box-shadow: inset 0 -2px 0 var(--primary); }
+  .mx-pane { display: flex; flex-direction: column; gap: 16px; }
+  .mx-pane[hidden] { display: none; }
   .mx-cover { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: var(--surface-dim); border: 1px solid rgba(62,72,80,.3); padding: 12px; }
   .mx-cover strong { color: var(--on-surface); font-size: 14px; }
   .mx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-top: 16px; }
@@ -220,6 +238,41 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       : `${head} ${extras.length ? extras.join(' · ') : 'Todas las combinaciones posibles están declaradas y activas.'}`;
   }
 
+  /** Extras globales por valor asignado: se suman en todos los volúmenes.
+   *  Viven en el lateral (no en la card) porque el extra es del VALOR y se
+   *  comparte entre todas las combinaciones que lo usan. */
+  function renderExtras() {
+    const box = $('mx-extras');
+    if (!box) return;
+    const rows: any[] = [];
+    for (const m of modules) {
+      for (const v of ((m as any).values || [])) {
+        rows.push({ mid: String(m.module_id), mname: (m as any).module_name || m.module_id, vid: String(v.id), label: v.label, mod: Number(v.price_modifier) || 0 });
+      }
+    }
+    if (rows.length === 0) {
+      box.innerHTML = '<p class="attr-empty-state">Sin valores asignados.</p>';
+      return;
+    }
+    box.innerHTML = rows.map((r) => `<div class="mx-volrow">
+        <span title="${esc(r.mname)}">${esc(r.label)}</span>
+        <input type="number" class="form-input form-input--sm" style="text-align:right;width:90px" value="${r.mod}" data-extra="${escId(r.mid)}:${escId(r.vid)}" title="Extra global de ${esc(r.label)}: se suma en TODOS los volúmenes" aria-label="Extra global de ${esc(r.label)}" />
+      </div>`).join('');
+    box.querySelectorAll('[data-extra]').forEach((inp) => inp.addEventListener('change', async () => {
+      const [mid, vid] = (inp as HTMLElement).dataset.extra!.split(':');
+      const val = parseInt((inp as HTMLInputElement).value, 10) || 0;
+      err('');
+      const res = await fetch(`${API_URL}/api/admin/products/${productId}/attributes/${mid}/values/${vid}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ price_modifier: val }),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({} as any));
+        err((e as any)?.error || 'No se pudo guardar el extra.');
+      }
+      await loadAll();
+    }));
+  }
   async function loadAll() {
     if (!productId) return;
     err('');
@@ -252,6 +305,7 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       await loadOverrides();
       renderDeps();
       renderVols();
+      renderExtras();
       renderCards();
     } catch { err('Error cargando la matriz del producto.'); }
   }
@@ -1005,6 +1059,19 @@ import AdminSidebar from '../../components/AdminSidebar.astro';
       ($('mx-new-price') as HTMLInputElement).value = '';
       await loadAll();
     });
+    const selectTab = (which: 'vol' | 'ext') => {
+      const isVol = which === 'vol';
+      const tv = $('mx-tab-vol'); const te = $('mx-tab-ext');
+      const pv = $('mx-pane-vol'); const pe = $('mx-pane-ext');
+      tv?.setAttribute('aria-selected', String(isVol));
+      tv?.setAttribute('tabindex', isVol ? '0' : '-1');
+      te?.setAttribute('aria-selected', String(!isVol));
+      te?.setAttribute('tabindex', !isVol ? '0' : '-1');
+      if (pv) (pv as HTMLElement).hidden = !isVol;
+      if (pe) (pe as HTMLElement).hidden = isVol;
+    };
+    $('mx-tab-vol')?.addEventListener('click', () => selectTab('vol'));
+    $('mx-tab-ext')?.addEventListener('click', () => selectTab('ext'));
     $('mx-cards-reload')?.addEventListener('click', async () => {
       await reloadConfigs();
       renderCards();
